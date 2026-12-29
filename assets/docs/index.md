@@ -127,6 +127,8 @@ menus, plugins, or `[IMH]` documents (every link works inside `bmpager` via
   [Templates (`defaults/templates/`)](plugins-and-scripts.md#templates)
 - [`shortcuts.yml` Schema](schema.md#shortcuts-yml) and
   [Standalone `bm-kitty` Terminal Emulator](bashmenu.md#bm-kitty)
+- [Standalone Loading Spinner (`bm --spinner`)](bashmenu.md#spinner) — 9
+  monochrome styles, `stderr`-only animation, and exit-code preservation
 
 ---
 

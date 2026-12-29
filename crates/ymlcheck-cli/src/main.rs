@@ -565,6 +565,18 @@ fn validate_theme_file(path: &Path) -> bool {
             }
         }
 
+        // Validate spinner style override if configured
+        if let Some(ref sp_style) = theme.spinner_style {
+            if bashmenu_tui::SpinnerStyle::parse(sp_style).is_none() {
+                errors.push(format!(
+                    "'{}.spinner_style': Unknown spinner style '{}' (expected one of: {})",
+                    name,
+                    sp_style,
+                    bashmenu_tui::SpinnerStyle::VALID_NAMES.join(", ")
+                ));
+            }
+        }
+
         // Validate toast style if configured
         if let Some(toast) = &theme.toast {
             if let Some(style) = &toast.style {
@@ -829,6 +841,15 @@ fn validate_config_file(path: &Path) -> bool {
             errors.push(format!(
                 "'settings.marquee_speed': invalid speed '{}' (expected fast|normal|slow or ms)",
                 ms
+            ));
+        }
+    }
+    if let Some(ref sp_style) = s.spinner_style {
+        if bashmenu_tui::SpinnerStyle::parse(sp_style).is_none() {
+            errors.push(format!(
+                "'settings.spinner_style': unknown spinner style '{}' (expected one of: {})",
+                sp_style,
+                bashmenu_tui::SpinnerStyle::VALID_NAMES.join(", ")
             ));
         }
     }

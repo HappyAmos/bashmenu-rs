@@ -389,6 +389,30 @@ struct Cli {
     /// Leave leading/trailing calendar slots blank in `--date-picker` / `--datetime-picker`
     #[arg(long = "no-adjacent-days", conflicts_with = "picker_adjacent_days")]
     picker_no_adjacent_days: bool,
+
+    /// Run a command with an animated loading spinner on stderr and exit with its status code
+    #[arg(
+        long = "spinner",
+        value_name = "LABEL",
+        conflicts_with_all = ["date_picker", "time_picker", "datetime_picker", "calc", "clock", "imarkdown", "imh", "export", "import", "update"]
+    )]
+    spinner: Option<String>,
+
+    /// Spinner animation style for `--spinner` (braille, dots, arc, quarter, bounce, blocks, clock, moon, ascii)
+    #[arg(long = "style", value_name = "STYLE", requires = "spinner")]
+    spinner_style: Option<String>,
+
+    /// Optional message printed to stderr when `--spinner` command exits with status 0
+    #[arg(long = "success", value_name = "TEXT", requires = "spinner")]
+    spinner_success: Option<String>,
+
+    /// Optional message printed to stderr when `--spinner` command exits with a non-zero status
+    #[arg(long = "fail", value_name = "TEXT", requires = "spinner")]
+    spinner_fail: Option<String>,
+
+    /// Command and arguments to execute under `--spinner` (pass after `--`)
+    #[arg(last = true, value_name = "CMD", requires = "spinner")]
+    spinner_cmd: Vec<String>,
 }
 
 /// Detected installation provenance recorded by `install.sh` in `.install-meta`.
@@ -664,6 +688,314 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         std::process::exit(exit_status.code().unwrap_or(1));
     }
     Ok(())
+}
+
+/// Resolves the effective [`bashmenu_tui::SpinnerStyle`] with precedence:
+/// CLI `--style` > active `theme.spinner_style` > `settings.spinner_style` > `Braille`.
+///
+/// Returns `Err(bad_name)` only when an explicit CLI `--style` is invalid.
+fn resolve_spinner_style(
+    cli_style: Option<&str>,
+    config: &BashMenuConfig,
+    themes: &std::collections::HashMap<String, bashmenu_core::Theme>,
+) -> std::result::Result<bashmenu_tui::SpinnerStyle, String> {
+    if let Some(raw) = cli_style {
+        return bashmenu_tui::SpinnerStyle::parse(raw).ok_or_else(|| raw.to_string());
+    }
+    if let Some(theme) = themes.get(&config.theme) {
+        if let Some(ref ts) = theme.spinner_style {
+            if let Some(parsed) = bashmenu_tui::SpinnerStyle::parse(ts) {
+                return Ok(parsed);
+            }
+        }
+    }
+    Ok(bashmenu_tui::SpinnerStyle::parse_or_default(
+        config.settings.spinner_style.as_deref(),
+    ))
+}
+
+/// Signal number recorded by [`spinner_signal_handler`] (`0` = none).
+#[cfg(unix)]
+static SPINNER_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Async-signal-safe handler for `SIGINT`, `SIGTERM`, and `SIGHUP` during
+/// standalone `--spinner` execution. Only performs an atomic store.
+#[cfg(unix)]
+extern "C" fn spinner_signal_handler(sig: libc::c_int) {
+    let _ = SPINNER_SIGNAL.compare_exchange(
+        0,
+        sig,
+        std::sync::atomic::Ordering::SeqCst,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+}
+
+/// RAII guard installing POSIX `sigaction` handlers for `SIGINT`, `SIGTERM`,
+/// and `SIGHUP` (skipping any signal already set to `SIG_IGN`) and restoring
+/// the original dispositions on drop.
+#[cfg(unix)]
+struct SpinnerSignalGuard {
+    saved: [(libc::c_int, Option<libc::sigaction>); 3],
+}
+
+#[cfg(unix)]
+impl SpinnerSignalGuard {
+    /// Installs handlers for `SIGINT`, `SIGTERM`, and `SIGHUP`.
+    fn install() -> Self {
+        SPINNER_SIGNAL.store(0, std::sync::atomic::Ordering::SeqCst);
+        let signals = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+        let mut saved = [
+            (libc::SIGINT, None),
+            (libc::SIGTERM, None),
+            (libc::SIGHUP, None),
+        ];
+        for (slot, &sig) in saved.iter_mut().zip(signals.iter()) {
+            // SAFETY: `zeroed()` is valid for C `sigaction`; we inspect `old`
+            // and install only an async-signal-safe `extern "C"` handler.
+            unsafe {
+                let mut old: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(sig, std::ptr::null(), &mut old) != 0 {
+                    continue;
+                }
+                if old.sa_sigaction == libc::SIG_IGN {
+                    continue;
+                }
+                let mut new: libc::sigaction = std::mem::zeroed();
+                new.sa_sigaction = spinner_signal_handler as *const () as usize;
+                libc::sigemptyset(&mut new.sa_mask);
+                new.sa_flags = 0;
+                if libc::sigaction(sig, &new, std::ptr::null_mut()) == 0 {
+                    slot.1 = Some(old);
+                }
+            }
+        }
+        Self { saved }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SpinnerSignalGuard {
+    fn drop(&mut self) {
+        for &(sig, ref old_opt) in &self.saved {
+            if let Some(old) = old_opt {
+                // SAFETY: Restoring a previously captured valid `sigaction`.
+                unsafe {
+                    let _ = libc::sigaction(sig, old, std::ptr::null_mut());
+                }
+            }
+        }
+    }
+}
+
+/// RAII guard that hides the terminal cursor on stderr during spinner playback
+/// and unconditionally clears the line and restores the cursor on drop.
+struct SpinnerStderrGuard;
+
+impl SpinnerStderrGuard {
+    /// Hides the terminal cursor on stderr until dropped.
+    fn enter() -> Self {
+        use std::io::Write;
+        let mut err = std::io::stderr();
+        let _ = write!(err, "\x1b[?25l");
+        let _ = err.flush();
+        Self
+    }
+}
+
+impl Drop for SpinnerStderrGuard {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let mut err = std::io::stderr();
+        let _ = write!(err, "\r\x1b[2K\x1b[?25h");
+        let _ = err.flush();
+    }
+}
+
+/// Converts a child [`std::process::ExitStatus`] into a POSIX-style exit code
+/// (`128 + signal` when terminated by a Unix signal, `1` fallback).
+fn exit_status_to_code(status: std::process::ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return 128 + sig;
+        }
+    }
+    1
+}
+
+/// Sanitizes a spinner label to a single line so `\r\x1b[2K` always clears it.
+fn sanitize_spinner_label(label: &str) -> String {
+    label.replace(['\r', '\n'], " ").trim().to_string()
+}
+
+/// Executes `bm --spinner <LABEL> [--style ...] [--success ...] [--fail ...] -- <CMD...>`.
+///
+/// Animates on `stderr` when attached to a TTY (silent passthrough when piped).
+/// Child `stderr` is inherited so interactive prompts remain functional; commands
+/// that emit concurrent `stderr` lines may interleave with the spinner line.
+#[allow(clippy::too_many_arguments)]
+fn run_standalone_spinner(
+    label: &str,
+    cli_style: Option<&str>,
+    success_msg: Option<&str>,
+    fail_msg: Option<&str>,
+    cmd: &[String],
+    config: &BashMenuConfig,
+    themes: &std::collections::HashMap<String, bashmenu_core::Theme>,
+) -> i32 {
+    use std::io::{IsTerminal, Write};
+
+    if cmd.is_empty() {
+        eprintln!(
+            "Error: --spinner requires a command after '--' (e.g. bashmenu --spinner \"Working...\" -- sleep 2)"
+        );
+        return 2;
+    }
+
+    let style = match resolve_spinner_style(cli_style, config, themes) {
+        Ok(s) => s,
+        Err(bad) => {
+            eprintln!(
+                "Error: unknown spinner style '{}' (valid styles: {})",
+                bad,
+                bashmenu_tui::SpinnerStyle::VALID_NAMES.join(", ")
+            );
+            return 2;
+        }
+    };
+
+    let is_tty = std::io::stderr().is_terminal();
+    let unicode_ok = bashmenu_tui::unicode_fonts_enabled();
+    let clean_label = sanitize_spinner_label(label);
+
+    // Install Unix signal handlers BEFORE spawning the child so SIGINT/SIGTERM/
+    // SIGHUP can never race past spawn and leave the cursor hidden.
+    #[cfg(unix)]
+    let _sig_guard = if is_tty {
+        Some(SpinnerSignalGuard::install())
+    } else {
+        None
+    };
+
+    let mut child = match std::process::Command::new(&cmd[0]).args(&cmd[1..]).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error: failed to execute '{}': {}", cmd[0], e);
+            return match e.kind() {
+                std::io::ErrorKind::NotFound => 127,
+                std::io::ErrorKind::PermissionDenied => 126,
+                _ => 1,
+            };
+        }
+    };
+
+    let status = if !is_tty {
+        match child.wait() {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("Error: failed waiting for '{}': {}", cmd[0], e);
+                return 1;
+            }
+        }
+    } else {
+        // Fast-path check before hiding the cursor to avoid flicker on instant commands.
+        match child.try_wait() {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                let _stderr_guard = SpinnerStderrGuard::enter();
+                let spinner = bashmenu_tui::Spinner::new(style, clean_label.as_str());
+                let poll_step = style.tick_interval().min(Duration::from_millis(25));
+                let mut last_frame: Option<&str> = None;
+
+                loop {
+                    let frame = spinner.frame_with_unicode(unicode_ok);
+                    if last_frame != Some(frame) {
+                        let mut err = std::io::stderr();
+                        if clean_label.is_empty() {
+                            let _ = write!(err, "\r\x1b[2K{}", frame);
+                        } else {
+                            let _ = write!(err, "\r\x1b[2K{} {}", frame, clean_label);
+                        }
+                        let _ = err.flush();
+                        last_frame = Some(frame);
+                    }
+
+                    match child.try_wait() {
+                        Ok(Some(s)) => break s,
+                        Ok(None) => {}
+                        Err(e) => {
+                            drop(_stderr_guard);
+                            eprintln!("Error: failed waiting for '{}': {}", cmd[0], e);
+                            return 1;
+                        }
+                    }
+
+                    #[cfg(unix)]
+                    {
+                        let sig = SPINNER_SIGNAL.load(std::sync::atomic::Ordering::SeqCst);
+                        if sig != 0 {
+                            // Forward signal and allow a 1s grace period for child cleanup
+                            // traps before escalating to SIGKILL.
+                            let pid = child.id() as libc::pid_t;
+                            if pid > 0 {
+                                // SAFETY: `pid` is our live child process; `sig` is SIGINT/SIGTERM/SIGHUP.
+                                unsafe {
+                                    let _ = libc::kill(pid, sig);
+                                }
+                            }
+                            let deadline = Instant::now() + Duration::from_secs(1);
+                            let mut exited = false;
+                            while Instant::now() < deadline {
+                                if let Ok(Some(_)) = child.try_wait() {
+                                    exited = true;
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(25));
+                            }
+                            if !exited {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                            }
+                            drop(_stderr_guard);
+                            return 128 + sig;
+                        }
+                    }
+
+                    std::thread::sleep(poll_step);
+                }
+            }
+            Err(e) => {
+                eprintln!("Error: failed waiting for '{}': {}", cmd[0], e);
+                return 1;
+            }
+        }
+    };
+
+    let code = exit_status_to_code(status);
+    if is_tty {
+        if status.success() {
+            if let Some(msg) = success_msg {
+                let prefix = if unicode_ok { "✓" } else { "[+]" };
+                if msg.is_empty() {
+                    eprintln!("{}", prefix);
+                } else {
+                    eprintln!("{} {}", prefix, msg);
+                }
+            }
+        } else if let Some(msg) = fail_msg {
+            let prefix = if unicode_ok { "✗" } else { "[!]" };
+            if msg.is_empty() {
+                eprintln!("{}", prefix);
+            } else {
+                eprintln!("{} {}", prefix, msg);
+            }
+        }
+    }
+    code
 }
 
 /// Navigation action executed once a suspended interactive Markdown script completes.
@@ -1328,9 +1660,6 @@ fn main() -> Result<()> {
         std::process::exit(code);
     }
 
-    // 1. Terminal Panic Recovery Hook Invariant
-    install_panic_hook();
-
     bashmenu_core::preinit_locale_from_args(true);
     let matches = build_cli_command().get_matches();
     let mut cli =
@@ -1499,6 +1828,40 @@ fn main() -> Result<()> {
     if let Some(t) = cli.theme {
         config.theme = t;
     }
+
+    // Fast-path standalone `--spinner` mode (avoids loading menus/shortcuts and
+    // avoids installing the TUI stdout panic hook before headless execution).
+    if let Some(ref label) = cli.spinner {
+        let spinner_themes = if cli.no_config || cli.spinner_style.is_some() {
+            Default::default()
+        } else {
+            let tpath = if let Some(ref rdir) = repo_dir {
+                rdir.join("defaults/bashmenu.themes")
+            } else if cli.local {
+                PathBuf::from("./bashmenu.themes")
+            } else {
+                bashmenu_core::get_user_config_dir().join("bashmenu.themes")
+            };
+            if tpath.exists() {
+                load_themes(&tpath).unwrap_or_default()
+            } else {
+                Default::default()
+            }
+        };
+        let code = run_standalone_spinner(
+            label,
+            cli.spinner_style.as_deref(),
+            cli.spinner_success.as_deref(),
+            cli.spinner_fail.as_deref(),
+            &cli.spinner_cmd,
+            &config,
+            &spinner_themes,
+        );
+        std::process::exit(code);
+    }
+
+    // 1. Terminal Panic Recovery Hook Invariant (installed before any TUI / raw mode)
+    install_panic_hook();
 
     let menu_path = if cli.no_config && cli.menu.is_none() {
         PathBuf::new()
@@ -7429,5 +7792,49 @@ Rows: {input: id="proc_limit": default="{var:proc_limit}"}
         assert_eq!(fm.vars.get("proc_sort").map(String::as_str), Some("mem"));
         assert_eq!(fm.vars.get("proc_limit").map(String::as_str), Some("20"));
         assert!(!fm.vars.contains_key("proc-limit"));
+    }
+
+    #[test]
+    fn test_resolve_spinner_style_precedence() {
+        let mut cfg = bashmenu_core::BashMenuConfig {
+            theme: "custom".to_string(),
+            ..Default::default()
+        };
+        cfg.settings.spinner_style = Some("dots".to_string());
+
+        let mut themes = std::collections::HashMap::new();
+        let custom_theme = bashmenu_core::Theme {
+            spinner_style: Some("moon".to_string()),
+            ..Default::default()
+        };
+        themes.insert("custom".to_string(), custom_theme);
+
+        // CLI override wins over theme and settings
+        assert_eq!(
+            resolve_spinner_style(Some("clock"), &cfg, &themes),
+            Ok(bashmenu_tui::SpinnerStyle::Clock)
+        );
+        // Invalid CLI override returns Err
+        assert_eq!(
+            resolve_spinner_style(Some("bogus"), &cfg, &themes),
+            Err("bogus".to_string())
+        );
+        // Active theme overrides settings
+        assert_eq!(
+            resolve_spinner_style(None, &cfg, &themes),
+            Ok(bashmenu_tui::SpinnerStyle::Moon)
+        );
+        // Falls back to settings.spinner_style when theme has no override
+        cfg.theme = "missing".to_string();
+        assert_eq!(
+            resolve_spinner_style(None, &cfg, &themes),
+            Ok(bashmenu_tui::SpinnerStyle::Dots)
+        );
+        // Falls back to Braille when neither theme nor settings specifies one
+        cfg.settings.spinner_style = None;
+        assert_eq!(
+            resolve_spinner_style(None, &cfg, &themes),
+            Ok(bashmenu_tui::SpinnerStyle::Braille)
+        );
     }
 }

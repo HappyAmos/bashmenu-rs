@@ -911,6 +911,12 @@ pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_icon: Option<String>,
 
+    /// Optional loading spinner style override for this theme
+    /// (`"braille"`, `"dots"`, `"arc"`, `"quarter"`, `"bounce"`, `"blocks"`,
+    /// `"clock"`, `"moon"`, `"ascii"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spinner_style: Option<String>,
+
     /// Whether menu selection indicators are displayed by default for this theme (defaults to `true`)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_indicators: Option<bool>,

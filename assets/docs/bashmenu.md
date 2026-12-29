@@ -12,6 +12,7 @@
 - [Built-In Calculator (`--calc`)](#calculator)
 - [Built-In Clock & Timer (`--clock`)](#clock)
 - [Built-In Date & Time Pickers](#datetime-pickers)
+- [Standalone Loading Spinner (`--spinner`)](#spinner)
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
@@ -73,6 +74,11 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--monday-first` | — | With `--date-picker` / `--datetime-picker`: start calendar weeks on Monday (default Sunday). |
 | `--adjacent-days` | — | With `--date-picker` / `--datetime-picker`: fill leading/trailing calendar slots with dimmed adjacent-month dates (default: enabled). |
 | `--no-adjacent-days` | — | With `--date-picker` / `--datetime-picker`: leave leading/trailing calendar slots blank. |
+| `--spinner` | `<LABEL>` | Run command after `--` with an animated loading spinner on `stderr` and exit with its status code. |
+| `--style` | `<STYLE>` | With `--spinner`: style override (`braille`, `dots`, `arc`, `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`). |
+| `--success` | `<TEXT>` | With `--spinner`: message printed to TTY `stderr` on exit `0`. |
+| `--fail` | `<TEXT>` | With `--spinner`: message printed to TTY `stderr` on non-zero exit. |
+| `--` | `<CMD...>` | With `--spinner`: command and arguments to run. |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
 | `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
 | `--nightly` | — | With `--update`: pull rolling `nightly` pre-release (`dev`). |
@@ -367,6 +373,59 @@ selected_dt=$(bm --datetime-picker)
   `settings.datepicker_layout`, `settings.timepicker_layout`, or
   `settings.datetimepicker_layout` (or matching theme keys / **Layouts:** in
   `themeedit`).
+
+---
+
+<a id="spinner"></a>
+## Standalone Loading Spinner (`--spinner`)
+
+Run any command with a monochrome animated loading spinner on `stderr` while
+preserving its exact exit status and keeping `stdout` clean for pipes:
+
+```bash
+bashmenu --spinner "Installing packages..." --style arc \
+  --success "Install complete" --fail "Install failed" -- sleep 2
+```
+
+### Spinner Styles (9 Monochrome)
+
+| Style | Frames | Interval | Bare-TTY Fallback |
+| :--- | :--- | :--- | :--- |
+| `braille` *(default)* | `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏` | 80ms | `ascii` |
+| `dots` | `●○○`, `○●○`, `○○●`, `○●○` | 140ms | `ascii` |
+| `arc` | `◜ ◠ ◝ ◞ ◡ ◟` | 100ms | `ascii` |
+| `quarter` | `◐ ◓ ◑ ◒` | 120ms | `ascii` |
+| `bounce` | `[=   ]` .. `[   =]` (pure ASCII) | 100ms | stays `bounce` |
+| `blocks` | `▖ ▘ ▝ ▗` | 120ms | `ascii` |
+| `clock` | `◴ ◷ ◶ ◵` | 120ms | `ascii` |
+| `moon` | `○ ◔ ◑ ◕ ● ◕ ◑ ◔` | 130ms | `ascii` |
+| `ascii` | `\| / - \` (pure ASCII) | 100ms | stays `ascii` |
+
+On bare Linux virtual consoles (`TERM=linux`) when `/dev/fb0` TTF rendering is
+inactive, the 7 Unicode styles fall back to `ascii` (`| / - \`).
+
+### Behavior & Exit Codes
+
+- **Style precedence:** `--style` > active `theme.spinner_style` >
+  `settings.spinner_style` > `braille`. Invalid CLI `--style` exits `2`;
+  invalid config or theme values fall back (`ymlcheck -c` and `ymlcheck -t`
+  validate both keys).
+- **TTY & `stderr` handling:** Animates on `stderr` only when `stderr` is a
+  TTY, hiding the cursor and clearing the line on exit (instant commands skip
+  cursor hiding). Stays completely silent when `stderr` is piped or
+  redirected. Child `stderr` is inherited so interactive prompts (such as
+  `sudo`) still work; concurrent child `stderr` output may interleave with
+  the spinner line.
+- **Completion messages:** When `stderr` is a TTY, `--success <TEXT>` prints
+  `✓ <TEXT>` (`[+] <TEXT>` on bare-TTY ASCII fallback) on exit `0`, and
+  `--fail <TEXT>` prints `✗ <TEXT>` (`[!] <TEXT>`) on non-zero exit.
+- **Single-line labels:** Carriage returns and newlines in `<LABEL>` are
+  converted to spaces and trimmed so `\r\x1b[2K` always clears the line.
+- **Exit codes:** Returns the child's exact exit code; `2` for missing
+  `-- <CMD>` or unknown `--style`; `127` if command not found; `126` if
+  permission denied; and `128 + sig` on Unix `SIGINT`/`SIGTERM`/`SIGHUP`
+  (forwards the signal and waits up to 1 second for cleanup before killing
+  the child).
 
 ---
 

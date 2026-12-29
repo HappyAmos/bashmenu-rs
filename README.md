@@ -325,7 +325,21 @@ bm --clock
 selected_date=$(bm --date-picker --monday-first)
 selected_time=$(bm --time-picker --24h --seconds)
 selected_dt=$(bm --datetime-picker)
+
+# wrap any command with an animated loading spinner on stderr:
+bm --spinner "Installing..." --style arc --success "Done" --fail "Failed" \
+  -- sleep 2
 ```
+
+The standalone loading spinner (`bm --spinner`) wraps any shell command with
+one of 9 monochrome styles (`braille` default, `dots`, `arc`, `quarter`,
+`bounce`, `blocks`, `clock`, `moon`, or `ascii`; non-ASCII styles fall back
+to `ascii` on bare Linux TTYs without `/dev/fb0` TTF). Style precedence is
+`--style` > `theme.spinner_style` > `settings.spinner_style` > `braille`
+(validated by `ymlcheck -c` and `ymlcheck -t`). It animates on `stderr` only
+when `stderr` is a TTY (silent when piped), inherits child `stderr` so prompts
+like `sudo` still work, and preserves exact exit codes (`127`, `126`, `2`, or
+`128 + sig` on Unix `SIGINT`/`SIGTERM`/`SIGHUP`).
 
 The built-in date/time pickers (`--date-picker`, `--time-picker`,
 `--datetime-picker`, plus `--24h`, `--seconds`, `--monday-first`,

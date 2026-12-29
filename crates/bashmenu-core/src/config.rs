@@ -327,6 +327,11 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marquee_speed: Option<String>,
 
+    /// Default loading spinner style ("braille", "dots", "arc", "quarter",
+    /// "bounce", "blocks", "clock", "moon", "ascii")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spinner_style: Option<String>,
+
     /// Direct Linux framebuffer (/dev/fb0) rendering ("auto", "true", "false")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub framebuffer: Option<String>,
@@ -855,6 +860,12 @@ impl BashMenuConfig {
                     _ => None,
                 };
             }
+            "settings.spinner_style" => {
+                self.settings.spinner_style = match &value {
+                    serde_json::Value::String(s) => Some(s.clone()),
+                    _ => None,
+                };
+            }
             "settings.framebuffer" => {
                 self.settings.framebuffer = match &value {
                     serde_json::Value::String(s) => Some(s.clone()),
@@ -1004,6 +1015,7 @@ fn is_typed_settings_field(key: &str) -> bool {
             | "modal_animation"
             | "modal_animation_speed"
             | "marquee_speed"
+            | "spinner_style"
             | "framebuffer"
             | "framebuffer_font"
             | "tty_mouse_enabled"

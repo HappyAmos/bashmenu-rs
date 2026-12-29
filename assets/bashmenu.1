@@ -28,6 +28,13 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-adjacent\-days\fR|\fB\-\-no\-adjacent\-days\fR]
 .br
 .B bashmenu
+\fB\-\-spinner\fR \fIlabel\fR
+[\fB\-\-style\fR \fIstyle\fR]
+[\fB\-\-success\fR \fItext\fR]
+[\fB\-\-fail\fR \fItext\fR]
+\fB\-\-\fR \fIcmd...\fR
+.br
+.B bashmenu
 \fB\-\-update\fR
 [\fB\-\-weekly\fR|\fB\-\-stable\fR|\fB\-\-nightly\fR|\fB\-\-testing\fR]
 [\fB\-\-update\-version\fR \fItag\fR]
@@ -863,6 +870,12 @@ Modal animation playback speed is configured via
 Horizontal scrolling marquee ticker speed is configured via
 .I settings.marquee_speed
 (fast, normal, slow, or milliseconds; default: normal).
+The default monochrome loading spinner style is configured via
+.I settings.spinner_style
+(braille [default], dots, arc, quarter, bounce, blocks, clock, moon, or ascii;
+non-ASCII styles fall back to ascii on bare Linux TTYs without /dev/fb0 TTF;
+overridable per theme via \fIspinner_style\fR in \fIbashmenu.themes\fR;
+validated by \fBymlcheck \-c\fR and \fBymlcheck \-t\fR).
 Interface language and locale are configured via
 .I settings.locale
 (auto, en_US, es_ES, or any discovered locale code; default: auto). Translations are automatically discovered from
@@ -1065,6 +1078,41 @@ command substitution captures clean stdout with no ANSI escape codes, exit
 \fImodal\-datetimepicker.html\fR) via \fIdatepicker_layout\fR,
 \fItimepicker_layout\fR, and \fIdatetimepicker_layout\fR in
 \fIbashmenu.yml\fR, \fIbashmenu.themes\fR, or \fBthemeedit\fR.
+.SS Standalone Loading Spinner (\-\-spinner)
+Run a command with an animated monochrome spinner on \fIstderr\fR while
+keeping \fIstdout\fR clean:
+\fBbashmenu \-\-spinner <LABEL> [\-\-style <STYLE>] [\-\-success <TEXT>] [\-\-fail <TEXT>] \-\- <CMD...>\fR.
+.TP
+.B Styles (9 monochrome)
+\fBbraille\fR (default: \fB⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏\fR, 80ms),
+\fBdots\fR (\fB●○○\fR, \fB○●○\fR, \fB○○●\fR, \fB○●○\fR, 140ms),
+\fBarc\fR (\fB◜ ◠ ◝ ◞ ◡ ◟\fR, 100ms),
+\fBquarter\fR (\fB◐ ◓ ◑ ◒\fR, 120ms),
+\fBbounce\fR (\fB[=   ]\fR .. \fB[   =]\fR, 100ms, pure ASCII),
+\fBblocks\fR (\fB▖ ▘ ▝ ▗\fR, 120ms),
+\fBclock\fR (\fB◴ ◷ ◶ ◵\fR, 120ms),
+\fBmoon\fR (\fB○ ◔ ◑ ◕ ● ◕ ◑ ◔\fR, 130ms), and
+\fBascii\fR (\fB| / - \e\fR, 100ms, pure ASCII). Non-ASCII styles automatically
+fall back to \fBascii\fR on bare Linux virtual consoles (\fBTERM=linux\fR)
+when \fI/dev/fb0\fR TTF rendering is inactive.
+.TP
+.B Precedence & Output
+Style precedence is \fB\-\-style\fR > active \fItheme.spinner_style\fR >
+\fIsettings.spinner_style\fR > \fBbraille\fR. Animates on \fIstderr\fR only
+when \fIstderr\fR is a TTY (silent when piped/redirected; instant commands skip
+cursor hiding). Child \fIstderr\fR is inherited so interactive prompts such as
+\fBsudo\fR keep working (concurrent child \fIstderr\fR output may interleave
+with the spinner line). When \fIstderr\fR is a TTY, \fB\-\-success <TEXT>\fR
+prints \fB✓ <TEXT>\fR (\fB[+] <TEXT>\fR in bare-TTY ASCII fallback) on exit
+\fB0\fR, and \fB\-\-fail <TEXT>\fR prints \fB✗ <TEXT>\fR (\fB[!] <TEXT>\fR) on
+non-zero exit.
+.TP
+.B Exit Codes & Signals
+Preserves the child's exact exit code; returns \fB2\fR for missing
+\fB\-\- <CMD>\fR or unknown \fB\-\-style\fR, \fB127\fR if the command is not
+found, \fB126\fR on permission denied, and \fB128 + sig\fR on Unix
+\fBSIGINT\fR/\fBSIGTERM\fR/\fBSIGHUP\fR (forwards the signal and waits up to
+1 second for child cleanup traps before killing it).
 .SS Menu Structure (bashmenu.mnu)
 The menu is defined as a hierarchical YAML items list using label-as-key mappings (with backward-compatible support for explicit \fBlabel\fR keys). Items can utilize the following configuration keys:
 .TP

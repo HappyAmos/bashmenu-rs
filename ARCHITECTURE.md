@@ -51,6 +51,7 @@ bashmenu-rs/
   `"instant"`, `"none"`), `settings.modal_animation` (`"zoom"`, `"explode"`,
   `"crt"`, `"drop"`, `"vortex"`, `"glitch"`, `"none"`), `settings.framebuffer`
   (`"auto"`, `"image"`, `"true"`, `"false"`), `settings.framebuffer_font`,
+  `settings.spinner_style` (default `"braille"`),
   `settings.marquee_speed`, `settings.help_gutter_delay`, `settings.locale`,
   `settings.max_menu_depth`, `settings.display_*` (`ThemeBoolSetting`),
   `settings.*_layout` overrides (including `settings.mouse_layout`,
@@ -66,7 +67,7 @@ bashmenu-rs/
     and `FULL_VERSION` (`"<version> | <Channel>: <sha>"`), used by `-V` /
     `--version` across all 9 workspace binaries.
 - **`menu.rs`**: Custom Serde deserializer mapping list-of-maps menu schemas into strongly-typed `MenuItem` vectors while retaining label-as-key YAML syntax. Supports nested submenus, linked external `.mnu` menus (`type: menu`), built-in action macros (`type: builtin`), commands, scripts, file editors, notebooks, toast popups, confirmation dialogs, and all four `ExecutionMode` variants (`Console`, `KittyConsole`, `Streaming`, `Interactive`). Provides `MenuItem::transition_enabled()` to allow individual items to opt out via `transition: false`.
-- **`theme.rs`**: Multi-tier theme models supporting 256 colors, TrueColor RGB hex, 16-color and 8-color ANSI fallbacks, layout overrides (`*_layout`), `display_*` defaults, marquee/divider/toast configuration (`MarqueeConfig`, `DividerConfig`, `ToastConfig`), CP437 ASCII translations, `WallpaperConfig` (`mode`: `"halfblock"` / `"quarterblock"`), and custom box-drawing borders (`WindowBorders`).
+- **`theme.rs`**: Multi-tier theme models supporting 256 colors, TrueColor RGB hex, 16-color and 8-color ANSI fallbacks, layout overrides (`*_layout`), `display_*` defaults, optional `spinner_style` override, marquee/divider/toast configuration (`MarqueeConfig`, `DividerConfig`, `ToastConfig`), CP437 ASCII translations, `WallpaperConfig` (`mode`: `"halfblock"` / `"quarterblock"`), and custom box-drawing borders (`WindowBorders`).
 - **`shortcuts.rs`**: Parses and serializes `shortcuts.yml` (`ShortcutsConfig`,
   `ShortcutEntry`). Defines `BUILTIN_ACTIONS` (20 macros including
   `{mouse_settings}`, `{calculator}`, and `{clock}`), enforces key normalization
@@ -143,6 +144,12 @@ bashmenu-rs/
     `TERM=xterm-256color` and `COLORTERM=truecolor` so tools like `chafa`,
     `btop`, and `bat` emit 24-bit TrueColor even when running on a bare Linux
     TTY (`/dev/fb0`).
+- **Loading Spinner Engine (`spinner.rs`)**:
+  - Provides `SpinnerStyle` (9 monochrome styles: `braille`, `dots`, `arc`,
+    `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`) and stateful
+    `Spinner` with a shared monotonic epoch and automatic `ascii` fallback on
+    bare Linux virtual consoles (`TERM=linux`) when `/dev/fb0` TTF is inactive
+    (`bounce` and `ascii` stay unchanged).
 - **Modal Text Clamping & Word Wrapping Invariant**:
   - Text inside popup modals MUST NEVER exceed visible window width. Prompts, error messages, and status lines are word-wrapped via `wrap_prompt_text()` or clamped to available inner columns.
 - **Wallpaper Compositor (`wallpaper.rs`)**:
@@ -260,7 +267,10 @@ bashmenu-rs/
   `--calc`/`--calculator`, `--clock`, `--date-picker`, `--time-picker`,
   `--datetime-picker` (with `--24h`, `--seconds`, `--monday-first`,
   `--adjacent-days`/`--no-adjacent-days`, rendering on `/dev/tty` or `stderr`
-  for clean stdout capture), `-i`/`--image`,
+  for clean stdout capture), standalone `--spinner <LABEL>` (`--style`,
+  `--success`, `--fail`, `-- <CMD...>`, `stderr`-only TTY playback with
+  inherited child `stderr` and exact exit-code / `128 + sig` preservation),
+  `-i`/`--image`,
   `-l`/`--locale`,
   `--no-config`, `-N`/`--no-save`, and in-place `--update`
   (`--weekly`/`--stable`, `--nightly`, `--testing`, `--update-version`,

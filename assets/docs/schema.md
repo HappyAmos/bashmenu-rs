@@ -98,6 +98,7 @@ reading `user.*` keys from `bashmenu.yml`. Global user settings `user.units`
 | `modal_animation` | string | `"zoom"` | `"zoom"`, `"explode"`, `"crt"`, `"drop"`, `"vortex"`, `"glitch"`, `"none"`. |
 | `modal_animation_speed` | string | — | `"fast"`, `"normal"`, `"slow"` (aliases `"quick"`, `"medium"`, `"default"`), or ms. |
 | `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or ms (clamped `50..2000` at runtime; `ymlcheck` accepts any `> 0`). |
+| `spinner_style` | string | `"braille"` | Monochrome loading spinner style (`"braille"`, `"dots"`, `"arc"`, `"quarter"`, `"bounce"`, `"blocks"`, `"clock"`, `"moon"`, `"ascii"`; non-ASCII styles fall back to `"ascii"` on bare Linux TTYs without `/dev/fb0` TTF). Validated by `ymlcheck -c`. |
 | `framebuffer` | string | — | `"auto"`, `"image"`, `"true"`, or `"false"`. |
 | `framebuffer_font` | string | `"auto"` | TrueType/OpenType font for `/dev/fb0` mode (`"auto"`, `"none"`, font filename, family substring such as `"JuliaMono"`, or `.ttf`/`.otf` path; also `BASHMENU_FB_FONT`). |
 | `tty_mouse_enabled` | bool | `true` | Enable Linux virtual console (true TTY) mouse support. |
@@ -290,6 +291,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `display_icons` | bool | Show menu item icons by default (`true` when omitted). |
 | `display_shortcuts` | bool | Show menu hotkeys by default (`true` when omitted). |
 | `display_dividers` | bool | Show user menu dividers (`{divider}` items in `#menu`) by default (`true` when omitted). |
+| `spinner_style` | string | Optional per-theme override for `settings.spinner_style` (`braille`, `dots`, `arc`, `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`). Validated by `ymlcheck -t`. |
 | `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`true` by default). |
 | `tints` | map | Per-ID HTML tint overrides (`<id>: { opacity, color, tint_borders }`). |
 | `widget-clocks` | map | Per-theme `<object type="clock" />` overrides keyed by clock ID (`<id>: { format, seconds, blink, font, date, align, color-token, timezone, label, show-timezone, label-pos }`). |
