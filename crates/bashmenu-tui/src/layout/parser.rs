@@ -5,7 +5,9 @@ use super::ast::{
     LayoutTemplate, OverflowMode, Padding, RowTemplate, ScrollMode, SectionBorder,
     SectionBorderStyle, SectionDef, SectionKind, SizeSpec,
 };
-use bashmenu_core::{extract_html_align, extract_html_dir, html_attr, tokenize_html, HtmlToken};
+use bashmenu_core::{
+    extract_html_align, extract_html_dir, extract_html_valign, html_attr, tokenize_html, HtmlToken,
+};
 use std::fmt;
 
 /// Compiled-in primary menu layout used as the immutable built-in fallback.
@@ -336,29 +338,37 @@ pub fn parse_layout_template_with_dirs(
         pending_direct_plugins: Vec<PendingDirectPlugin>,
         current_block_tag: Option<String>,
         block_overflow: Option<OverflowMode>,
+        block_font: Option<String>,
         block_text_buf: String,
         current_row: Option<RowTemplate>,
         current_cell: Option<CellDef>,
         cell_overflow_explicit: bool,
+        cell_font: Option<String>,
         cell_text_buf: String,
+        font_tag_stack: Vec<bool>,
     }
 
     impl ParseFrame {
         fn flush_cell(&mut self) {
             if let Some(mut cell) = self.current_cell.take() {
+                let cell_font = self.cell_font.take();
                 let trimmed = self.cell_text_buf.trim();
                 if !trimmed.is_empty()
                     && cell.slot.is_none()
                     && cell.hr.is_none()
                     && cell.children.is_empty()
                 {
-                    cell.static_text = Some(trimmed.to_string());
+                    cell.static_text = Some(match cell_font {
+                        Some(f) => format!("[font={f}]{trimmed}[/font]"),
+                        None => trimmed.to_string(),
+                    });
                     if !self.cell_overflow_explicit {
                         cell.overflow = OverflowMode::Wrap;
                     }
                 }
                 self.cell_overflow_explicit = false;
                 self.cell_text_buf.clear();
+                self.font_tag_stack.clear();
                 if let Some(row) = self.current_row.as_mut() {
                     row.cells.push(cell);
                 }
@@ -383,20 +393,27 @@ pub fn parse_layout_template_with_dirs(
             let tbody_raw_attrs = std::mem::take(&mut self.current_tbody_raw_attrs);
             let mut direct_plugins = std::mem::take(&mut self.pending_direct_plugins);
             let block_overflow = self.block_overflow.take();
+            let block_font = self.block_font.take();
             if let Some(mut sec) = self.current_tbody.take() {
                 let trimmed = self.block_text_buf.trim();
                 if !trimmed.is_empty() {
                     if let SectionKind::TableBody(rows) = &mut sec.kind {
                         if rows.is_empty() {
+                            let static_text = match block_font {
+                                Some(f) => format!("[font={f}]{trimmed}[/font]"),
+                                None => trimmed.to_string(),
+                            };
                             rows.push(RowTemplate {
                                 token: sec.token.clone(),
                                 cells: vec![CellDef {
                                     colspan: 1,
                                     width: SizeSpec::Flex(1),
                                     align: sec.align.unwrap_or_default(),
+                                    align_explicit: sec.align.is_some(),
+                                    valign: sec.valign,
                                     overflow: block_overflow.unwrap_or(OverflowMode::Wrap),
                                     token: sec.token.clone(),
-                                    static_text: Some(trimmed.to_string()),
+                                    static_text: Some(static_text),
                                     ..CellDef::default()
                                 }],
                                 ..RowTemplate::default()
@@ -405,6 +422,7 @@ pub fn parse_layout_template_with_dirs(
                     }
                 }
                 self.block_text_buf.clear();
+                self.font_tag_stack.clear();
                 self.current_block_tag = None;
                 let has_existing_rows =
                     matches!(&sec.kind, SectionKind::TableBody(rows) if !rows.is_empty());
@@ -441,6 +459,25 @@ pub fn parse_layout_template_with_dirs(
                                 }],
                                 ..RowTemplate::default()
                             });
+                        }
+                    }
+                }
+                // Propagate container align/valign to direct child cells that
+                // omitted them, without touching nested child sections (`cell.children`).
+                if let SectionKind::TableBody(rows) = &mut sec.kind {
+                    for row in rows.iter_mut() {
+                        let row_eff_align = row.align.or(sec.align);
+                        let row_eff_valign = row.valign.or(sec.valign);
+                        for cell in row.cells.iter_mut() {
+                            if !cell.align_explicit {
+                                if let Some(a) = row_eff_align {
+                                    cell.align = a;
+                                    cell.align_explicit = true;
+                                }
+                            }
+                            if cell.valign.is_none() {
+                                cell.valign = row_eff_valign;
+                            }
                         }
                     }
                 }
@@ -500,6 +537,7 @@ pub fn parse_layout_template_with_dirs(
                     if let Some(a) = extract_html_align(&attrs) {
                         body.align = a;
                     }
+                    body.valign = extract_html_valign(&attrs);
                     body.title = non_empty_attr(&attrs, "title");
                     body.tint = parse_tint_percent(
                         html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
@@ -549,6 +587,7 @@ pub fn parse_layout_template_with_dirs(
                         border: parse_section_border_attr(&attrs, &tag)?,
                         padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
+                        valign: extract_html_valign(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                         tint: parse_tint_percent(
@@ -593,6 +632,7 @@ pub fn parse_layout_template_with_dirs(
                         border: parse_section_border_attr(&attrs, &tag)?,
                         padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
+                        valign: extract_html_valign(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                         tint: parse_tint_percent(
@@ -635,6 +675,7 @@ pub fn parse_layout_template_with_dirs(
                             border: parse_section_border_attr(&attrs, &tag)?,
                             padding: parse_padding_attr(&attrs, &tag)?,
                             align: extract_html_align(&attrs),
+                            valign: extract_html_valign(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
                             tint: parse_tint_percent(
@@ -657,6 +698,8 @@ pub fn parse_layout_template_with_dirs(
                             tint_color: None,
                             tint_id: None,
                             padding: Padding::default(),
+                            align: extract_html_align(&attrs),
+                            valign: extract_html_valign(&attrs),
                             cells: Vec::new(),
                         });
                     }
@@ -683,6 +726,7 @@ pub fn parse_layout_template_with_dirs(
                             border: SectionBorder::None,
                             padding: Padding::default(),
                             align: None,
+                            valign: None,
                             data_if: None,
                             token: None,
                             tint: None,
@@ -704,6 +748,8 @@ pub fn parse_layout_template_with_dirs(
                         tint_color: non_empty_attr(&attrs, "tint-color"),
                         tint_id: None,
                         padding: parse_padding_attr(&attrs, "tr")?,
+                        align: extract_html_align(&attrs),
+                        valign: extract_html_valign(&attrs),
                         cells: Vec::new(),
                     };
                     if !self_closing {
@@ -714,6 +760,7 @@ pub fn parse_layout_template_with_dirs(
                     let Some(frame) = stack.last_mut() else {
                         continue;
                     };
+                    let td_align = extract_html_align(&attrs);
                     let cell = CellDef {
                         id: non_empty_attr(&attrs, "id"),
                         slot: non_empty_attr(&attrs, "data-slot"),
@@ -726,7 +773,9 @@ pub fn parse_layout_template_with_dirs(
                             html_attr(&attrs, "flex"),
                         ),
                         max_width: parse_optional_size(html_attr(&attrs, "max-width")),
-                        align: extract_html_align(&attrs).unwrap_or_default(),
+                        align: td_align.unwrap_or_default(),
+                        align_explicit: td_align.is_some(),
+                        valign: extract_html_valign(&attrs),
                         overflow: parse_overflow(html_attr(&attrs, "overflow")),
                         priority_high: html_attr(&attrs, "priority")
                             .is_some_and(|p| p.trim().eq_ignore_ascii_case("high")),
@@ -757,8 +806,13 @@ pub fn parse_layout_template_with_dirs(
                     } else {
                         frame.cell_overflow_explicit =
                             parse_overflow_opt(html_attr(&attrs, "overflow")).is_some();
+                        frame.cell_font = html_attr(&attrs, "font")
+                            .or_else(|| html_attr(&attrs, "unicode-font"))
+                            .and_then(crate::unicode_font::UnicodeFont::parse)
+                            .map(|uf| uf.name().to_string());
                         frame.current_cell = Some(cell);
                         frame.cell_text_buf.clear();
+                        frame.font_tag_stack.clear();
                     }
                 }
                 "object" => {
@@ -827,6 +881,7 @@ pub fn parse_layout_template_with_dirs(
                         parse_size_spec(html_attr(&attrs, "height"), html_attr(&attrs, "flex"));
                     let obj_max_w = parse_optional_size(html_attr(&attrs, "max-width"));
                     let obj_align = extract_html_align(&attrs);
+                    let obj_valign = extract_html_valign(&attrs);
                     let obj_overflow = parse_overflow(html_attr(&attrs, "overflow"));
                     let obj_data_if = non_empty_attr(&attrs, "data-if");
                     let obj_token = non_empty_attr(&attrs, "token")
@@ -908,6 +963,10 @@ pub fn parse_layout_template_with_dirs(
                             }
                             if let Some(a) = obj_align {
                                 cell.align = a;
+                                cell.align_explicit = true;
+                            }
+                            if let Some(v) = obj_valign {
+                                cell.valign = Some(v);
                             }
                             if cell.overflow == OverflowMode::Truncate
                                 && obj_overflow != OverflowMode::Truncate
@@ -960,6 +1019,8 @@ pub fn parse_layout_template_with_dirs(
                                 },
                                 max_width: obj_max_w,
                                 align: obj_align.unwrap_or_default(),
+                                align_explicit: obj_align.is_some(),
+                                valign: obj_valign,
                                 overflow: obj_overflow,
                                 data_if: obj_data_if.clone(),
                                 token: obj_token.clone(),
@@ -993,6 +1054,7 @@ pub fn parse_layout_template_with_dirs(
                                 border: SectionBorder::None,
                                 padding: Padding::default(),
                                 align: obj_align,
+                                valign: obj_valign,
                                 data_if: obj_data_if,
                                 token: obj_token,
                                 tint: None,
@@ -1016,6 +1078,8 @@ pub fn parse_layout_template_with_dirs(
                             },
                             max_width: obj_max_w,
                             align: obj_align.unwrap_or_default(),
+                            align_explicit: obj_align.is_some(),
+                            valign: obj_valign,
                             overflow: obj_overflow,
                             data_if: obj_data_if.clone(),
                             token: obj_token.clone(),
@@ -1049,6 +1113,7 @@ pub fn parse_layout_template_with_dirs(
                             border: SectionBorder::None,
                             padding: Padding::default(),
                             align: obj_align,
+                            valign: obj_valign,
                             data_if: obj_data_if,
                             token: obj_token,
                             tint: obj_tint,
@@ -1069,6 +1134,9 @@ pub fn parse_layout_template_with_dirs(
                     if let Some(cell) = frame.current_cell.as_mut() {
                         if cell.children.is_empty() && frame.cell_text_buf.trim().is_empty() {
                             cell.hr = Some(hr);
+                            if let Some(v) = extract_html_valign(&attrs) {
+                                cell.valign = Some(v);
+                            }
                         } else {
                             let tok = non_empty_attr(&attrs, "token");
                             cell.children.push(SectionDef {
@@ -1095,6 +1163,7 @@ pub fn parse_layout_template_with_dirs(
                                 border: SectionBorder::None,
                                 padding: Padding::default(),
                                 align: None,
+                                valign: extract_html_valign(&attrs),
                                 data_if: non_empty_attr(&attrs, "data-if"),
                                 token: tok,
                                 tint: None,
@@ -1114,6 +1183,7 @@ pub fn parse_layout_template_with_dirs(
                                     colspan: 1,
                                     width: SizeSpec::Flex(1),
                                     token: tok.clone(),
+                                    valign: extract_html_valign(&attrs),
                                     hr: Some(hr),
                                     ..CellDef::default()
                                 }],
@@ -1130,6 +1200,7 @@ pub fn parse_layout_template_with_dirs(
                             border: SectionBorder::None,
                             padding: Padding::default(),
                             align: None,
+                            valign: extract_html_valign(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: tok,
                             tint: None,
@@ -1158,6 +1229,7 @@ pub fn parse_layout_template_with_dirs(
                             border: SectionBorder::None,
                             padding: Padding::default(),
                             align: None,
+                            valign: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: None,
                             tint: None,
@@ -1170,6 +1242,30 @@ pub fn parse_layout_template_with_dirs(
                         } else {
                             frame.flush_section(&mut plugin_widgets);
                             frame.sections.push(br_sec);
+                        }
+                    }
+                }
+                "font" => {
+                    if !self_closing {
+                        if let Some(frame) = stack.last_mut() {
+                            let valid_font = html_attr(&attrs, "face")
+                                .or_else(|| html_attr(&attrs, "name"))
+                                .or_else(|| html_attr(&attrs, "font"))
+                                .and_then(crate::unicode_font::UnicodeFont::parse);
+                            if let Some(uf) = valid_font {
+                                let marker = format!("[font={}]", uf.name());
+                                if frame.current_cell.is_some() {
+                                    frame.cell_text_buf.push_str(&marker);
+                                    frame.font_tag_stack.push(true);
+                                } else if frame.current_block_tag.is_some() {
+                                    frame.block_text_buf.push_str(&marker);
+                                    frame.font_tag_stack.push(true);
+                                }
+                            } else if frame.current_cell.is_some()
+                                || frame.current_block_tag.is_some()
+                            {
+                                frame.font_tag_stack.push(false);
+                            }
                         }
                     }
                 }
@@ -1221,7 +1317,14 @@ pub fn parse_layout_template_with_dirs(
                             .and_then(|v| v.trim().parse::<usize>().ok()),
                         border: parse_section_border_attr(&attrs, &tag)?,
                         padding: parse_padding_attr(&attrs, &tag)?,
-                        align: extract_html_align(&attrs),
+                        align: extract_html_align(&attrs).or_else(|| {
+                            if other_tag == "center" {
+                                Some(bashmenu_core::Align::Center)
+                            } else {
+                                None
+                            }
+                        }),
+                        valign: extract_html_valign(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token").or(default_tok),
                         tint: parse_tint_percent(
@@ -1245,6 +1348,10 @@ pub fn parse_layout_template_with_dirs(
                                 current_tbody: Some(sec),
                                 current_block_tag: Some(other_tag.to_string()),
                                 block_overflow: parse_overflow_opt(html_attr(&attrs, "overflow")),
+                                block_font: html_attr(&attrs, "font")
+                                    .or_else(|| html_attr(&attrs, "unicode-font"))
+                                    .and_then(crate::unicode_font::UnicodeFont::parse)
+                                    .map(|uf| uf.name().to_string()),
                                 ..ParseFrame::default()
                             });
                         }
@@ -1257,7 +1364,12 @@ pub fn parse_layout_template_with_dirs(
                             frame.current_block_tag = Some(other_tag.to_string());
                             frame.block_overflow =
                                 parse_overflow_opt(html_attr(&attrs, "overflow"));
+                            frame.block_font = html_attr(&attrs, "font")
+                                .or_else(|| html_attr(&attrs, "unicode-font"))
+                                .and_then(crate::unicode_font::UnicodeFont::parse)
+                                .map(|uf| uf.name().to_string());
                             frame.block_text_buf.clear();
+                            frame.font_tag_stack.clear();
                         }
                     }
                 }
@@ -1311,6 +1423,17 @@ pub fn parse_layout_template_with_dirs(
                     if let Some(frame) = stack.last_mut() {
                         if frame.current_cell.is_none() {
                             frame.flush_section(&mut plugin_widgets);
+                        }
+                    }
+                }
+                "font" => {
+                    if let Some(frame) = stack.last_mut() {
+                        if frame.font_tag_stack.pop() == Some(true) {
+                            if frame.current_cell.is_some() {
+                                frame.cell_text_buf.push_str("[/font]");
+                            } else if frame.current_block_tag.is_some() {
+                                frame.block_text_buf.push_str("[/font]");
+                            }
                         }
                     }
                 }
@@ -1520,6 +1643,7 @@ pub fn parse_plugin_fragment(
     let mut raw_attr_pairs: Vec<(String, String)> = Vec::new();
     let mut saw_div = false;
     let mut div_overflow: Option<OverflowMode> = None;
+    let mut div_font: Option<String> = None;
 
     let mut rows: Vec<RowTemplate> = Vec::new();
     let mut scripts: Vec<String> = Vec::new();
@@ -1527,19 +1651,27 @@ pub fn parse_plugin_fragment(
     let mut p_buf = String::new();
     let mut p_token: Option<String> = None;
     let mut p_align: Option<bashmenu_core::Align> = None;
+    let mut p_valign: Option<bashmenu_core::VAlign> = None;
     let mut p_overflow: Option<OverflowMode> = None;
+    let mut p_font: Option<String> = None;
+    let mut font_tag_stack: Vec<bool> = Vec::new();
     let mut loose_buf = String::new();
 
     let flush_loose = |buf: &mut String,
                        rows: &mut Vec<RowTemplate>,
                        scripts: &mut Vec<String>,
-                       default_ov: OverflowMode| {
+                       default_ov: OverflowMode,
+                       default_font: Option<&str>| {
         let trimmed = buf.trim();
         if !trimmed.is_empty() {
             extract_plugin_scripts(trimmed, scripts);
+            let static_text = match default_font {
+                Some(f) => format!("[font={f}]{trimmed}[/font]"),
+                None => trimmed.to_string(),
+            };
             rows.push(RowTemplate {
                 cells: vec![CellDef {
-                    static_text: Some(trimmed.to_string()),
+                    static_text: Some(static_text),
                     width: SizeSpec::Flex(1),
                     overflow: default_ov,
                     ..CellDef::default()
@@ -1560,6 +1692,10 @@ pub fn parse_plugin_fragment(
                 "div" if !saw_div => {
                     saw_div = true;
                     div_overflow = parse_overflow_opt(html_attr(&attrs, "overflow"));
+                    div_font = html_attr(&attrs, "font")
+                        .or_else(|| html_attr(&attrs, "unicode-font"))
+                        .and_then(crate::unicode_font::UnicodeFont::parse)
+                        .map(|uf| uf.name().to_string());
                     if let Some(id_val) = non_empty_attr(&attrs, "id") {
                         plugin_id = id_val.to_ascii_lowercase();
                     }
@@ -1579,6 +1715,7 @@ pub fn parse_plugin_fragment(
                             &mut rows,
                             &mut scripts,
                             div_overflow.unwrap_or(OverflowMode::Wrap),
+                            div_font.as_deref(),
                         );
                         rows.push(RowTemplate {
                             cells: vec![CellDef {
@@ -1596,6 +1733,7 @@ pub fn parse_plugin_fragment(
                         &mut rows,
                         &mut scripts,
                         div_overflow.unwrap_or(OverflowMode::Wrap),
+                        div_font.as_deref(),
                     );
                     rows.push(RowTemplate {
                         cells: vec![CellDef {
@@ -1609,36 +1747,79 @@ pub fn parse_plugin_fragment(
                         ..RowTemplate::default()
                     });
                 }
+                "font" => {
+                    if !self_closing {
+                        let valid_font = html_attr(&attrs, "face")
+                            .or_else(|| html_attr(&attrs, "name"))
+                            .or_else(|| html_attr(&attrs, "font"))
+                            .and_then(crate::unicode_font::UnicodeFont::parse);
+                        if let Some(uf) = valid_font {
+                            let marker = format!("[font={}]", uf.name());
+                            if in_p {
+                                p_buf.push_str(&marker);
+                            } else {
+                                loose_buf.push_str(&marker);
+                            }
+                            font_tag_stack.push(true);
+                        } else {
+                            font_tag_stack.push(false);
+                        }
+                    }
+                }
                 "p" => {
                     flush_loose(
                         &mut loose_buf,
                         &mut rows,
                         &mut scripts,
                         div_overflow.unwrap_or(OverflowMode::Wrap),
+                        div_font.as_deref(),
                     );
                     if !self_closing {
                         in_p = true;
                         p_buf.clear();
+                        font_tag_stack.clear();
                         p_token = non_empty_attr(&attrs, "token")
                             .or_else(|| non_empty_attr(&attrs, "color-token"));
                         p_align = extract_html_align(&attrs);
+                        p_valign = extract_html_valign(&attrs);
                         p_overflow = parse_overflow_opt(html_attr(&attrs, "overflow"));
+                        p_font = html_attr(&attrs, "font")
+                            .or_else(|| html_attr(&attrs, "unicode-font"))
+                            .and_then(crate::unicode_font::UnicodeFont::parse)
+                            .map(|uf| uf.name().to_string());
                     }
                 }
                 _ => {}
             },
             HtmlToken::EndTag { name } => match name.as_str() {
+                "font" => {
+                    if font_tag_stack.pop() == Some(true) {
+                        if in_p {
+                            p_buf.push_str("[/font]");
+                        } else {
+                            loose_buf.push_str("[/font]");
+                        }
+                    }
+                }
                 "p" if in_p => {
                     in_p = false;
                     let trimmed = p_buf.trim();
+                    let active_font = p_font.take().or_else(|| div_font.clone());
                     if !trimmed.is_empty() {
                         extract_plugin_scripts(trimmed, &mut scripts);
+                        let static_text = match active_font {
+                            Some(f) => format!("[font={f}]{trimmed}[/font]"),
+                            None => trimmed.to_string(),
+                        };
+                        let cell_align = p_align.take();
                         rows.push(RowTemplate {
                             cells: vec![CellDef {
-                                static_text: Some(trimmed.to_string()),
+                                static_text: Some(static_text),
                                 width: SizeSpec::Flex(1),
                                 token: p_token.take(),
-                                align: p_align.take().unwrap_or_default(),
+                                align: cell_align.unwrap_or_default(),
+                                align_explicit: cell_align.is_some(),
+                                valign: p_valign.take(),
                                 overflow: p_overflow
                                     .take()
                                     .or(div_overflow)
@@ -1650,22 +1831,32 @@ pub fn parse_plugin_fragment(
                     } else {
                         p_token = None;
                         p_align = None;
+                        p_valign = None;
                         p_overflow = None;
                     }
                     p_buf.clear();
+                    font_tag_stack.clear();
                 }
                 "div" => {
                     if in_p {
                         in_p = false;
                         let trimmed = p_buf.trim();
+                        let active_font = p_font.take().or_else(|| div_font.clone());
                         if !trimmed.is_empty() {
                             extract_plugin_scripts(trimmed, &mut scripts);
+                            let static_text = match active_font {
+                                Some(f) => format!("[font={f}]{trimmed}[/font]"),
+                                None => trimmed.to_string(),
+                            };
+                            let cell_align = p_align.take();
                             rows.push(RowTemplate {
                                 cells: vec![CellDef {
-                                    static_text: Some(trimmed.to_string()),
+                                    static_text: Some(static_text),
                                     width: SizeSpec::Flex(1),
                                     token: p_token.take(),
-                                    align: p_align.take().unwrap_or_default(),
+                                    align: cell_align.unwrap_or_default(),
+                                    align_explicit: cell_align.is_some(),
+                                    valign: p_valign.take(),
                                     overflow: p_overflow
                                         .take()
                                         .or(div_overflow)
@@ -1677,6 +1868,7 @@ pub fn parse_plugin_fragment(
                         } else {
                             p_token = None;
                             p_align = None;
+                            p_valign = None;
                             p_overflow = None;
                         }
                         p_buf.clear();
@@ -1686,6 +1878,7 @@ pub fn parse_plugin_fragment(
                         &mut rows,
                         &mut scripts,
                         div_overflow.unwrap_or(OverflowMode::Wrap),
+                        div_font.as_deref(),
                     );
                 }
                 _ => {}
@@ -1705,6 +1898,7 @@ pub fn parse_plugin_fragment(
         &mut rows,
         &mut scripts,
         div_overflow.unwrap_or(OverflowMode::Wrap),
+        div_font.as_deref(),
     );
 
     let height = parse_size_spec(
@@ -1716,6 +1910,7 @@ pub fn parse_plugin_fragment(
     let max_height = parse_optional_size(html_attr(&raw_attr_pairs, "max-height"));
     let border = parse_section_border(html_attr(&raw_attr_pairs, "border"));
     let align = extract_html_align(&raw_attr_pairs);
+    let valign = extract_html_valign(&raw_attr_pairs);
     let data_if = non_empty_attr(&raw_attr_pairs, "data-if");
     let token = non_empty_attr(&raw_attr_pairs, "token")
         .or_else(|| non_empty_attr(&raw_attr_pairs, "color-token"));
@@ -1738,6 +1933,7 @@ pub fn parse_plugin_fragment(
         border,
         padding: parse_padding_attr(&raw_attr_pairs, "plugin").unwrap_or_default(),
         align,
+        valign,
         data_if,
         token,
         tint,
@@ -1782,6 +1978,9 @@ fn apply_plugin_attr_overrides(sec: &mut SectionDef, attrs: &[(String, String)])
     }
     if let Some(a) = extract_html_align(attrs) {
         sec.align = Some(a);
+    }
+    if let Some(v) = extract_html_valign(attrs) {
+        sec.valign = Some(v);
     }
     if let Some(v) = non_empty_attr(attrs, "data-if") {
         sec.data_if = Some(v);
@@ -3057,5 +3256,61 @@ mod tests {
                 &mut tiny,
             );
         }
+    }
+
+    #[test]
+    fn test_html_unicode_font_tags_and_attrs() {
+        let html = r#"
+        <html><body>
+          <h1 font="runic">Hello</h1>
+          <table><tbody>
+            <tr>
+              <td font="double">ABC</td>
+              <td>Go <font face="fraktur">Fast</font> <font face="unknown">Safe</font></td>
+            </tr>
+          </tbody></table>
+        </body></html>
+        "#;
+        let tpl = parse_layout_template("ufont-test", html).expect("layout parses");
+        assert!(tpl.body.sections.len() >= 2);
+        let SectionKind::TableBody(h1_rows) = &tpl.body.sections[0].kind else {
+            panic!("expected heading table body");
+        };
+        assert_eq!(
+            h1_rows[0].cells[0].static_text.as_deref(),
+            Some("[font=runic]Hello[/font]")
+        );
+        let SectionKind::TableBody(rows) = &tpl.body.sections[1].kind else {
+            panic!("expected table body");
+        };
+        assert_eq!(
+            rows[0].cells[0].static_text.as_deref(),
+            Some("[font=double]ABC[/font]")
+        );
+        assert_eq!(
+            rows[0].cells[1].static_text.as_deref(),
+            Some("Go [font=fraktur]Fast[/font] Safe")
+        );
+        assert_eq!(
+            crate::bbcode::strip_bbcode(rows[0].cells[0].static_text.as_deref().unwrap()),
+            "𝔸𝔹ℂ"
+        );
+
+        // Plugin fragments also support <font face="..."> and font= attributes.
+        let (psec, _) = parse_plugin_fragment(
+            "demo",
+            r#"<div id="demo"><p font="smallcaps">Hi</p><p>Go <font face="braille">ok</font></p></div>"#,
+        );
+        let SectionKind::TableBody(prows) = psec.kind else {
+            panic!("expected plugin table body");
+        };
+        assert_eq!(
+            prows[0].cells[0].static_text.as_deref(),
+            Some("[font=smallcaps]Hi[/font]")
+        );
+        assert_eq!(
+            prows[1].cells[0].static_text.as_deref(),
+            Some("Go [font=braille]ok[/font]")
+        );
     }
 }

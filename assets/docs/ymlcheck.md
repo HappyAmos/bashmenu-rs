@@ -15,7 +15,7 @@
 <a id="purpose"></a>
 ## Purpose
 
-`ymlcheck` validates YAML syntax, BashMenu configuration schemas, all 19
+`ymlcheck` validates YAML syntax, BashMenu configuration schemas, all 22
 BashMenu app and modal HTML layout templates, and Interactive Markdown/HTML
 (`[IMH]`) documents (including embedded script blocks) from the command line.
 
@@ -42,13 +42,13 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `-s`, `--shortcuts` | `--shortcut` | Validate as `shortcuts.yml`. |
 | `-n`, `--notebook` | `--notes` | Validate as `notes.yml`. |
 | `-C`, `--cheat` | — | Validate as `cheat.yml`. |
-| `-H`, `--layout` | `--html` | Validate any of the 19 app or modal layout templates (`layouts/*.html`). |
+| `-H`, `--layout` | `--html` | Validate any of the 22 app or modal layout templates (`layouts/*.html`). |
 | `-i`, `--imh` | `--imarkdown`, `--ihtml` | Validate an Interactive Markdown/HTML (`[IMH]`) document (`.md`, `.html`, `.htm`). |
 | `--no-lint-scripts` | — | With `-i`/`--imh` (or auto-detect): skip external script linters. |
 | `--allow-perl-check` | — | With `-i`/`--imh` (or auto-detect): opt in to `perl -c` (executes `BEGIN`/`use` blocks). |
 | `-l`, `--locale` | — | Validate as a locale YAML file. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`<version> \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 The mode flags (`-y`, `-c`, `-m`, `-t`, `-s`, `-n`, `-C`, `-H`, `-i`, `-l`) are
 mutually exclusive. When no explicit mode flag is given, `ymlcheck`
@@ -85,6 +85,8 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
     boolean aliases `1`, `0`, `yes`, `no`, `on`, `off`).
   - **`settings.framebuffer_font`:** Must be a non-empty string (`auto`,
     `none`, a font filename, or a `.ttf`/`.otf` path).
+  - **`settings.background.renderer`:** Accepts `pixel`, `ansi`, or `auto`
+    (case- and whitespace-insensitive).
   - **Speed settings:** `transition_speed` and `modal_animation_speed`
     accept `fast`, `normal`, `slow`, `quick`, `medium`, `default`, or any
     positive integer ms (`> 0`). `marquee_speed` accepts `fast`, `normal`,
@@ -96,10 +98,11 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
   `radio` `key` or `action`, and `inject_block` `template` and `target` fields.
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
-  ranges, `window` border keys, `toast.style`, `widget-clocks.<id>` settings
-  (`format`, `font` including `system`, `align`, `color-token`, `timezone`,
-  `label`, `show-timezone`, and `label-pos`), and `widget-plugins.<id>`
-  attributes (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`,
+  ranges, `window` border keys, `background.renderer` (`pixel`, `ansi`, or
+  `auto`), `toast.style`, `widget-clocks.<id>` settings (`format`, `font`
+  including `system`, `align`, `color-token`, `timezone`, `label`,
+  `show-timezone`, and `label-pos`), and `widget-plugins.<id>` attributes
+  (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`,
   `tint-borders`, `refresh`, and `align`).
 - **`-s` / `--shortcuts`:** Checks `shortcuts.yml` structure, validates
   `leader_key` and shortcut key specifications against reserved-key rules,
@@ -111,11 +114,13 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
 - **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
   non-empty `dir` string key.
 - **`-H` / `--layout`:** Checks an HTML-inspired TUI layout template
-  (`layouts/*.html`, not strict HTML5/CSS) against all 19 mutually exclusive
+  (`layouts/*.html`, not strict HTML5/CSS) against all 22 mutually exclusive
   layout families: the 7 app layouts (`bashmenu`, `bashmenu-notes`, `menuedit`,
-  `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 12 modal
-  layouts (`modal.html` plus 11 specialized modal templates, including
-  `modal-calculator.html` and `modal-clock.html`). Strictly rejects invalid or
+  `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 15 modal
+  layouts (`modal.html` plus 14 specialized modal templates, including
+  `modal-calculator.html`, `modal-clock.html`, `modal-datepicker.html`,
+  `modal-timepicker.html`, and `modal-datetimepicker.html`). Strictly rejects
+  invalid or
   contradictory `border="..."` attributes (including on
   `<object type="plugin" ... />`), malformed `padding="..."` values (1, 2, or
   4 integers separated by whitespace, `,`, or `;`), and invalid clock `label`,
@@ -128,7 +133,9 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
     (`1..=100%`), `refresh` (`>= 1`), and scalar-map `vars`, detects duplicate
     script/page/control IDs, flags dangling `{run:...}`, `action`,
     `refresh_action`, `<a href="#...">`, and `page` references, warns on
-    undeclared `{var:<name>}` uses, checks structural HTML balance (`section`,
+    undeclared `{var:<name>}` uses (automatically treating the 6 known
+    frontmatter keys `title`, `width`, `height`, `interactive`, `refresh`, and
+    `refresh_action` as declared), checks structural HTML balance (`section`,
     `row`, `col`, `fieldset`, `textarea`, `body`, `center`, plus `<form>`),
     warns on `<a href="#...">` nested inside `<center>` and empty script
     blocks, and checks canonical BBCode balance via

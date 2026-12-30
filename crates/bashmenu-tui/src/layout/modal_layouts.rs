@@ -59,6 +59,15 @@ pub const BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT: &str =
 /// Compiled-in default built-in clock/stopwatch/timer modal layout (`defaults/layouts/modal-clock.html`).
 pub const BUILTIN_DEFAULT_MODAL_CLOCK_LAYOUT: &str =
     include_str!("../../../../defaults/layouts/modal-clock.html");
+/// Compiled-in default Date Picker modal layout (`defaults/layouts/modal-datepicker.html`).
+pub const BUILTIN_DEFAULT_MODAL_DATEPICKER_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/modal-datepicker.html");
+/// Compiled-in default Time Picker modal layout (`defaults/layouts/modal-timepicker.html`).
+pub const BUILTIN_DEFAULT_MODAL_TIMEPICKER_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/modal-timepicker.html");
+/// Compiled-in default Date & Time Picker modal layout (`defaults/layouts/modal-datetimepicker.html`).
+pub const BUILTIN_DEFAULT_MODAL_DATETIMEPICKER_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/modal-datetimepicker.html");
 
 /// Discriminator for every declarative HTML modal layout family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,11 +96,17 @@ pub enum ModalLayoutKind {
     Calculator,
     /// Built-in Clock, Stopwatch & Countdown Timer dialog (`modal-clock.html`: `ClockModal`).
     Clock,
+    /// Modular Date Picker dialog (`modal-datepicker.html`: `DatePickerModal`).
+    DatePicker,
+    /// Modular Time Picker dialog (`modal-timepicker.html`: `TimePickerModal`).
+    TimePicker,
+    /// Modular Date & Time Picker dialog (`modal-datetimepicker.html`: `DateTimePickerModal`).
+    DateTimePicker,
 }
 
 impl ModalLayoutKind {
-    /// All 12 modal layout families in canonical order.
-    pub const ALL: [Self; 12] = [
+    /// All 15 modal layout families in canonical order.
+    pub const ALL: [Self; 15] = [
         Self::Universal,
         Self::GridPicker,
         Self::ColorPicker,
@@ -104,6 +119,9 @@ impl ModalLayoutKind {
         Self::Mouse,
         Self::Calculator,
         Self::Clock,
+        Self::DatePicker,
+        Self::TimePicker,
+        Self::DateTimePicker,
     ];
 
     /// Default template stem name (without `.html`).
@@ -121,6 +139,9 @@ impl ModalLayoutKind {
             Self::Mouse => "modal-mouse",
             Self::Calculator => "modal-calculator",
             Self::Clock => "modal-clock",
+            Self::DatePicker => "modal-datepicker",
+            Self::TimePicker => "modal-timepicker",
+            Self::DateTimePicker => "modal-datetimepicker",
         }
     }
 
@@ -139,6 +160,9 @@ impl ModalLayoutKind {
             Self::Mouse => "Mouse Settings Modal",
             Self::Calculator => "Calculator Modal",
             Self::Clock => "Clock Modal",
+            Self::DatePicker => "Date Picker Modal",
+            Self::TimePicker => "Time Picker Modal",
+            Self::DateTimePicker => "Date & Time Picker Modal",
         }
     }
 
@@ -157,6 +181,9 @@ impl ModalLayoutKind {
             Self::Mouse => BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT,
             Self::Calculator => BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT,
             Self::Clock => BUILTIN_DEFAULT_MODAL_CLOCK_LAYOUT,
+            Self::DatePicker => BUILTIN_DEFAULT_MODAL_DATEPICKER_LAYOUT,
+            Self::TimePicker => BUILTIN_DEFAULT_MODAL_TIMEPICKER_LAYOUT,
+            Self::DateTimePicker => BUILTIN_DEFAULT_MODAL_DATETIMEPICKER_LAYOUT,
         }
     }
 
@@ -204,6 +231,13 @@ impl ModalLayoutKind {
                 "clock-display",
                 "clock-controls",
                 "clock-list",
+            ],
+            Self::DatePicker => &["datepicker-preview", "datepicker-calendar"],
+            Self::TimePicker => &["timepicker-preview", "timepicker-spinner"],
+            Self::DateTimePicker => &[
+                "datetimepicker-preview",
+                "datetimepicker-calendar",
+                "datetimepicker-time",
             ],
         }
     }
@@ -490,7 +524,7 @@ pub fn init_active_modal_layouts(
     theme: Option<&bashmenu_core::Theme>,
 ) {
     let dir = super::active_layouts_config_dir();
-    let pairs: [(ModalLayoutKind, Option<&str>); 12] = [
+    let pairs: [(ModalLayoutKind, Option<&str>); 15] = [
         (
             ModalLayoutKind::Universal,
             settings
@@ -562,6 +596,24 @@ pub fn init_active_modal_layouts(
             settings
                 .and_then(|s| s.clock_layout.as_deref())
                 .or_else(|| theme.and_then(|t| t.clock_layout.as_deref())),
+        ),
+        (
+            ModalLayoutKind::DatePicker,
+            settings
+                .and_then(|s| s.datepicker_layout.as_deref())
+                .or_else(|| theme.and_then(|t| t.datepicker_layout.as_deref())),
+        ),
+        (
+            ModalLayoutKind::TimePicker,
+            settings
+                .and_then(|s| s.timepicker_layout.as_deref())
+                .or_else(|| theme.and_then(|t| t.timepicker_layout.as_deref())),
+        ),
+        (
+            ModalLayoutKind::DateTimePicker,
+            settings
+                .and_then(|s| s.datetimepicker_layout.as_deref())
+                .or_else(|| theme.and_then(|t| t.datetimepicker_layout.as_deref())),
         ),
     ];
 
@@ -726,6 +778,10 @@ pub struct ModalLayoutGeometry {
     pub slot_tokens: HashMap<String, Option<String>>,
     /// Optional `scrollbar="true|false"` override attached to each solved slot.
     pub slot_scrollbars: HashMap<String, Option<bool>>,
+    /// Optional explicit horizontal alignment (`align="..."`) attached to each solved slot.
+    pub slot_aligns: HashMap<String, Option<bashmenu_core::Align>>,
+    /// Optional explicit vertical alignment (`valign="..."`) attached to each solved slot.
+    pub slot_valigns: HashMap<String, Option<bashmenu_core::VAlign>>,
     /// Any `<hr />` divider rows with their full [`super::ast::HrDef`] and
     /// optional theme token.
     pub dividers: Vec<(Rect, super::ast::HrDef, Option<String>)>,
@@ -756,6 +812,20 @@ impl ModalLayoutGeometry {
             .and_then(|o| *o)
             .unwrap_or(default)
     }
+
+    /// Looks up the explicit horizontal alignment (`align="..."`) for a named slot.
+    pub fn slot_align(&self, name: &str) -> Option<bashmenu_core::Align> {
+        self.slot_aligns
+            .get(&name.to_ascii_lowercase())
+            .and_then(|o| *o)
+    }
+
+    /// Looks up the explicit vertical alignment (`valign="..."`) for a named slot.
+    pub fn slot_valign(&self, name: &str) -> Option<bashmenu_core::VAlign> {
+        self.slot_valigns
+            .get(&name.to_ascii_lowercase())
+            .and_then(|o| *o)
+    }
 }
 
 /// Recursively solves every `<object>` / `data-slot` region, `<hr />` divider,
@@ -784,6 +854,8 @@ pub fn solve_modal_layout_slots(
     let mut slots: HashMap<String, Rect> = HashMap::new();
     let mut slot_tokens: HashMap<String, Option<String>> = HashMap::new();
     let mut slot_scrollbars: HashMap<String, Option<bool>> = HashMap::new();
+    let mut slot_aligns: HashMap<String, Option<bashmenu_core::Align>> = HashMap::new();
+    let mut slot_valigns: HashMap<String, Option<bashmenu_core::VAlign>> = HashMap::new();
     let mut dividers: Vec<(Rect, super::ast::HrDef, Option<String>)> = Vec::new();
     let mut extra_items: Vec<ExtraLayoutItem> = Vec::new();
 
@@ -807,7 +879,9 @@ pub fn solve_modal_layout_slots(
                         .or_else(|| section_token.map(str::to_string));
                     slots.insert(key.clone(), rect);
                     slot_tokens.insert(key.clone(), tok);
-                    slot_scrollbars.insert(key, cell.scrollbar);
+                    slot_scrollbars.insert(key.clone(), cell.scrollbar);
+                    slot_aligns.insert(key.clone(), cell.align_explicit.then_some(cell.align));
+                    slot_valigns.insert(key, cell.valign);
                     if let Some(id_name) = cell.id.as_deref() {
                         let id_key = id_name.to_ascii_lowercase();
                         slot_scrollbars.entry(id_key).or_insert(cell.scrollbar);
@@ -857,7 +931,18 @@ pub fn solve_modal_layout_slots(
                             .clone()
                             .or_else(|| row.token.clone())
                             .or_else(|| sec.token.clone());
-                        dividers.push((sec_rect, hr.clone(), tok));
+                        let eff_valign = row.cells[0]
+                            .valign
+                            .or(row.valign)
+                            .or(sec.valign)
+                            .unwrap_or(bashmenu_core::VAlign::Top);
+                        let hr_y = sec_rect.y.saturating_add(bashmenu_core::valign_offset(
+                            eff_valign,
+                            sec_rect.height,
+                            1,
+                        ));
+                        let hr_rect = Rect::new(sec_rect.x, hr_y, sec_rect.width, 1);
+                        dividers.push((hr_rect, hr.clone(), tok));
                     }
                     continue;
                 }
@@ -892,7 +977,9 @@ pub fn solve_modal_layout_slots(
                             .or_else(|| sec.token.clone());
                         slots.insert(key.clone(), cell_rect);
                         slot_tokens.insert(key.clone(), tok);
-                        slot_scrollbars.insert(key, cell.scrollbar);
+                        slot_scrollbars.insert(key.clone(), cell.scrollbar);
+                        slot_aligns.insert(key.clone(), cell.align_explicit.then_some(cell.align));
+                        slot_valigns.insert(key, cell.valign);
                         if let Some(id_name) = cell.id.as_deref() {
                             let id_key = id_name.to_ascii_lowercase();
                             slot_scrollbars.entry(id_key).or_insert(cell.scrollbar);
@@ -941,6 +1028,8 @@ pub fn solve_modal_layout_slots(
         slots,
         slot_tokens,
         slot_scrollbars,
+        slot_aligns,
+        slot_valigns,
         dividers,
         extra_items,
     }

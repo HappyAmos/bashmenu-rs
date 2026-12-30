@@ -46,7 +46,7 @@ cheat --web curl
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
 | `-N`, `--no-save` | — | Load config normally, but block saving or creating `cheat.yml`. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`<version> \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -98,3 +98,12 @@ tags: [ bash, exists ]
 Pass `-w` / `--web` to query `https://cheat.sh` using `curl`. Omitting the
 query fetches the standard `https://cheat.sh` introduction document. Add
 `-t` / `--tty` to print the result straight to stdout.
+
+While `curl` runs, `cheat` displays an animated `stderr` spinner
+(`Fetching https://cheat.sh/...`) when `stderr` is a TTY (silent when piped or
+redirected). The spinner honors `theme.spinner_style` > `settings.spinner_style`
+> `braille` (using the same 9 monochrome styles and bare-TTY `ascii` fallback
+as [bashmenu --spinner](bashmenu.md#spinner)). On Unix, `SIGINT` (`Ctrl+C`),
+`SIGTERM`, and `SIGHUP` are forwarded to `curl` (waiting up to 1 second before
+killing it), the spinner line is cleared, the terminal cursor is restored, and
+`cheat` exits `128 + sig`.

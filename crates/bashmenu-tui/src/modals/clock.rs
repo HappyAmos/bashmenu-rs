@@ -5,6 +5,10 @@
 //! [`ClockRuntimeState`] so an active stopwatch or countdown timer keeps
 //! running even after the modal is closed.
 
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Condvar, Mutex,
+};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -74,6 +78,10 @@ pub struct ClockRuntimeState {
     timer_remaining_paused: Duration,
     timer_deadline: Option<Instant>,
     timer_finished_alerted: bool,
+    /// Set when [`BackgroundTimerAlarmGuard`] already fired the local audio
+    /// chime (and optional desktop notification) while a child process owned
+    /// the terminal, so returning to the main loop avoids double-chiming.
+    timer_background_audio_fired: bool,
     /// Stays `true` after a timer hits zero until the user dismisses/resets it.
     timer_alarm_active: bool,
     /// Whether audio chime / terminal bell / SSH OSC alerts are muted.
@@ -95,6 +103,7 @@ impl Default for ClockRuntimeState {
             timer_remaining_paused: initial,
             timer_deadline: None,
             timer_finished_alerted: false,
+            timer_background_audio_fired: false,
             timer_alarm_active: false,
             sound_muted: false,
         }
@@ -190,6 +199,7 @@ impl ClockRuntimeState {
         self.timer_remaining_paused = dur;
         self.timer_deadline = None;
         self.timer_finished_alerted = false;
+        self.timer_background_audio_fired = false;
         self.timer_alarm_active = false;
     }
 
@@ -201,11 +211,13 @@ impl ClockRuntimeState {
         if self.timer_deadline.is_some() {
             self.timer_deadline = Some(Instant::now() + dur);
             self.timer_finished_alerted = false;
+            self.timer_background_audio_fired = false;
             self.timer_alarm_active = false;
         } else {
             self.timer_remaining_paused = dur;
             self.timer_initial = dur;
             self.timer_finished_alerted = false;
+            self.timer_background_audio_fired = false;
             self.timer_alarm_active = false;
         }
     }
@@ -224,6 +236,7 @@ impl ClockRuntimeState {
                 self.timer_remaining_paused = rem;
                 self.timer_deadline = Some(Instant::now() + rem);
                 self.timer_finished_alerted = false;
+                self.timer_background_audio_fired = false;
                 self.timer_alarm_active = false;
             }
         }
@@ -234,7 +247,89 @@ impl ClockRuntimeState {
         self.timer_deadline = None;
         self.timer_remaining_paused = self.timer_initial;
         self.timer_finished_alerted = false;
+        self.timer_background_audio_fired = false;
         self.timer_alarm_active = false;
+    }
+
+    /// Consumes and returns whether a [`BackgroundTimerAlarmGuard`] already
+    /// played the local audio chime while a child process owned the terminal.
+    pub fn take_background_audio_fired(&mut self) -> bool {
+        std::mem::replace(&mut self.timer_background_audio_fired, false)
+    }
+
+    /// Arms a scoped background sleeper thread for the duration of a blocking
+    /// child process or framebuffer console so local audio chimes (and
+    /// optional non-TTY desktop notifications) still fire right on time
+    /// without writing escape sequences to the child's TTY or `/dev/fb0`.
+    pub fn arm_background_alarm(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+    ) -> BackgroundTimerAlarmGuard<'_> {
+        if is_ssh_session() {
+            return BackgroundTimerAlarmGuard::inactive(self);
+        }
+        self.arm_background_alarm_with(title.into(), message.into(), |t, m| {
+            fire_background_local_alert(&t, &m);
+        })
+    }
+
+    fn arm_background_alarm_with<F>(
+        &mut self,
+        title: String,
+        message: String,
+        on_fire: F,
+    ) -> BackgroundTimerAlarmGuard<'_>
+    where
+        F: FnOnce(String, String) + Send + 'static,
+    {
+        if self.sound_muted || self.timer_finished_alerted || self.timer_background_audio_fired {
+            return BackgroundTimerAlarmGuard::inactive(self);
+        }
+        let Some(deadline) = self.timer_deadline else {
+            return BackgroundTimerAlarmGuard::inactive(self);
+        };
+
+        let cancel = Arc::new((Mutex::new(false), Condvar::new()));
+        let fired = Arc::new(AtomicBool::new(false));
+        let cancel_clone = Arc::clone(&cancel);
+        let fired_clone = Arc::clone(&fired);
+
+        let spawned = std::thread::Builder::new()
+            .name("bm-timer-bg-watch".into())
+            .spawn(move || {
+                let (lock, cvar) = &*cancel_clone;
+                let mut cancelled = lock.lock().unwrap_or_else(|e| e.into_inner());
+                let should_fire = loop {
+                    if *cancelled {
+                        break false;
+                    }
+                    let now = Instant::now();
+                    if now >= deadline {
+                        fired_clone.store(true, Ordering::SeqCst);
+                        break true;
+                    }
+                    let remaining = deadline.saturating_duration_since(now);
+                    let (guard, _) = cvar
+                        .wait_timeout(cancelled, remaining)
+                        .unwrap_or_else(|e| e.into_inner());
+                    cancelled = guard;
+                };
+                drop(cancelled);
+                if should_fire {
+                    on_fire(title, message);
+                }
+            });
+
+        if spawned.is_ok() {
+            BackgroundTimerAlarmGuard {
+                state: self,
+                cancel: Some(cancel),
+                fired,
+            }
+        } else {
+            BackgroundTimerAlarmGuard::inactive(self)
+        }
     }
 
     /// Checks whether a running countdown timer just reached zero.
@@ -1176,6 +1271,75 @@ fn play_local_timer_chime() {
     }
 }
 
+/// Scoped RAII guard returned by [`ClockRuntimeState::arm_background_alarm`].
+///
+/// Cancels the background sleeper immediately on drop (without blocking on
+/// audio playback) and records whether the background chime already fired so
+/// the host TUI does not double-chime upon resuming.
+pub struct BackgroundTimerAlarmGuard<'a> {
+    state: &'a mut ClockRuntimeState,
+    cancel: Option<Arc<(Mutex<bool>, Condvar)>>,
+    fired: Arc<AtomicBool>,
+}
+
+impl<'a> BackgroundTimerAlarmGuard<'a> {
+    fn inactive(state: &'a mut ClockRuntimeState) -> Self {
+        Self {
+            state,
+            cancel: None,
+            fired: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+impl Drop for BackgroundTimerAlarmGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            let (lock, cvar) = &*cancel;
+            let mut cancelled = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *cancelled = true;
+            cvar.notify_one();
+            if self.fired.load(Ordering::SeqCst) {
+                self.state.timer_background_audio_fired = true;
+            }
+        }
+    }
+}
+
+/// Fires a non-TTY local alert (optional desktop notification + local speaker
+/// chime) from the background sleeper thread while a child process owns the
+/// terminal. Never writes anything to stdout/TTY.
+fn fire_background_local_alert(title: &str, message: &str) {
+    #[cfg(target_os = "linux")]
+    let mut notify_child = {
+        use std::process::{Command, Stdio};
+
+        let has_gui = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        if has_gui {
+            Command::new("notify-send")
+                .args(["-a", "BashMenu", "-u", "normal", "--", title, message])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok()
+        } else {
+            None
+        }
+    };
+
+    #[cfg(not(target_os = "linux"))]
+    let _ = (title, message);
+
+    play_local_timer_chime();
+
+    #[cfg(target_os = "linux")]
+    if let Some(ref mut child) = notify_child {
+        let _ = child.wait();
+    }
+}
+
 /// Fires the countdown-completion alert:
 /// - No-op when `muted` is `true` (visual toast & flashing badge still appear).
 /// - Always sends ASCII BEL (`\x07`) to the terminal.
@@ -1183,7 +1347,24 @@ fn play_local_timer_chime() {
 ///   notification (`OSC 99` / `OSC 777` / `OSC 9`) to the user's local terminal.
 /// - Locally: plays an audible chime on the system speakers in a background thread.
 pub fn trigger_timer_alert(title: &str, message: &str, muted: bool) {
+    trigger_timer_alert_ex(title, message, muted, false);
+}
+
+/// Extended countdown-completion alert that skips local BEL/chime playback
+/// when `background_audio_already_fired` is `true` (for example, after
+/// [`BackgroundTimerAlarmGuard`] already chimed while a child process was running).
+pub fn trigger_timer_alert_ex(
+    title: &str,
+    message: &str,
+    muted: bool,
+    background_audio_already_fired: bool,
+) {
     if muted {
+        return;
+    }
+
+    let ssh = is_ssh_session();
+    if background_audio_already_fired && !ssh {
         return;
     }
 
@@ -1191,7 +1372,7 @@ pub fn trigger_timer_alert(title: &str, message: &str, muted: bool) {
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(b"\x07");
 
-    if is_ssh_session() {
+    if ssh {
         let term = std::env::var("TERM").unwrap_or_default();
         let term_program = std::env::var("TERM_PROGRAM").unwrap_or_default();
         let wt_session = std::env::var("WT_SESSION")
@@ -1366,5 +1547,92 @@ mod tests {
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(&wav[36..40], b"data");
         assert!(wav.len() > 3_000);
+    }
+
+    #[test]
+    fn test_background_alarm_cancels_cleanly_before_deadline() {
+        let mut state = ClockRuntimeState::default();
+        state.set_timer_duration(Duration::from_secs(60));
+        state.toggle_timer();
+
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_clone = Arc::clone(&calls);
+        {
+            let _guard = state.arm_background_alarm_with(
+                "Clock".to_string(),
+                "Done".to_string(),
+                move |_, _| {
+                    calls_clone.fetch_add(1, Ordering::SeqCst);
+                },
+            );
+            std::thread::sleep(Duration::from_millis(15));
+        }
+
+        assert!(!state.take_background_audio_fired());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn test_background_alarm_fires_at_deadline_and_sets_flag() {
+        let mut state = ClockRuntimeState::default();
+        state.set_timer_duration(Duration::from_secs(1));
+        state.timer_deadline = Some(Instant::now() + Duration::from_millis(25));
+
+        let done_notify = Arc::new((Mutex::new(false), Condvar::new()));
+        let done_clone = Arc::clone(&done_notify);
+        {
+            let _guard = state.arm_background_alarm_with(
+                "Clock".to_string(),
+                "Done".to_string(),
+                move |_, _| {
+                    let (lock, cvar) = &*done_clone;
+                    let mut fired = lock.lock().unwrap();
+                    *fired = true;
+                    cvar.notify_one();
+                },
+            );
+            let (lock, cvar) = &*done_notify;
+            let guard = lock.lock().unwrap();
+            let (fired, _) = cvar
+                .wait_timeout_while(guard, Duration::from_secs(2), |f| !*f)
+                .unwrap();
+            assert!(*fired, "background alarm callback should have fired");
+        }
+
+        assert!(state.take_background_audio_fired());
+        // Consumed once so subsequent checks return false
+        assert!(!state.take_background_audio_fired());
+        assert!(state.poll_timer_finished());
+        assert!(state.is_timer_alarm_active());
+    }
+
+    #[test]
+    fn test_background_alarm_skipped_when_muted_or_already_fired() {
+        let mut state = ClockRuntimeState::default();
+        state.set_timer_duration(Duration::from_secs(1));
+        state.timer_deadline = Some(Instant::now() + Duration::from_millis(10));
+        state.sound_muted = true;
+
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_clone = Arc::clone(&calls);
+        {
+            let _guard = state.arm_background_alarm_with(
+                "Clock".to_string(),
+                "Done".to_string(),
+                move |_, _| {
+                    calls_clone.fetch_add(1, Ordering::SeqCst);
+                },
+            );
+            std::thread::sleep(Duration::from_millis(30));
+        }
+
+        assert!(!state.take_background_audio_fired());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        // Resetting clears any previous background-fired flag
+        state.sound_muted = false;
+        state.timer_background_audio_fired = true;
+        state.reset_timer();
+        assert!(!state.take_background_audio_fired());
     }
 }

@@ -19,7 +19,7 @@ settings:
   scripts_dir: "{config_dir}/scripts"
   ping_target: "1.1.1.1"
   toast_timeout: 2.0
-  help_gutter_delay: 2.0
+  help_gutter_delay: 4.0
   tab_to_spaces: true
   tabstop: 4
   display_indicators: theme
@@ -34,22 +34,12 @@ settings:
     command: ""
   refresh_interval: 10
   pager_editor: bashedit -l {line_number} {file}
-  plugins:
-    type: table
-    width: 100%
-    entries: 4
-    headers: ""
-    otd:
-      script: otd.sh
-      sleep: 3600
-      standalone: true
-      pretext: "{divider}"
-      posttext: "{divider}"
   transition: blinds
   transition_speed: fast
   modal_animation: zoom
   modal_animation_speed: fast
   marquee_speed: normal
+  spinner_style: braille
   framebuffer: auto
   framebuffer_font: auto
   tty_mouse_enabled: true

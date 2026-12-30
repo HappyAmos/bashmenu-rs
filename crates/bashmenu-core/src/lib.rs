@@ -23,6 +23,7 @@ pub mod menu_merge;
 pub mod notebook;
 pub mod plugin;
 pub mod shortcuts;
+pub mod spinner;
 pub mod syntax;
 pub mod theme;
 
@@ -42,9 +43,10 @@ pub use glyph::{
     resolve_script_path, run_glyphs_search, CP437_TABLE,
 };
 pub use html::{
-    decode_html_entities, extract_html_align, extract_html_dir, extract_html_id, html_attr,
-    is_void_html_tag, parse_align_value, resolve_align, slugify_heading, tokenize_html, Align,
-    HtmlToken, ResolvedAlign, TextDir,
+    decode_html_entities, extract_html_align, extract_html_dir, extract_html_id,
+    extract_html_valign, html_attr, is_void_html_tag, parse_align_value, parse_valign_value,
+    resolve_align, slugify_heading, tokenize_html, valign_offset, Align, HtmlToken, ResolvedAlign,
+    TextDir, VAlign,
 };
 pub use i18n::{
     active_locale_dir, current_locale, discover_locales, extract_locale_from_args,
@@ -56,8 +58,8 @@ pub use interactive_md::{
     compute_row_column_widths, expand_script_args, expand_script_args_with_doc_vars,
     extract_imh_body_vars, find_button_macro_span, find_checkbox_macro_span, find_input_macro_span,
     find_radio_macro_span, find_run_macro_span, has_interactive_markdown_form,
-    has_markdown_form_inputs, is_valid_bash_identifier, normalize_var_key,
-    parse_interactive_markdown, parse_interactive_markdown_doc,
+    has_markdown_form_inputs, has_unnamed_inline_scripts, is_valid_bash_identifier,
+    normalize_var_key, parse_interactive_markdown, parse_interactive_markdown_doc,
     parse_interactive_markdown_doc_with_vars, parse_markdown_form_blocks, parse_page_directive,
     resolve_imh_vars, split_shell_args, strip_imh_body_wrapper_tags, substitute_id_placeholders,
     substitute_var_and_id_placeholders, substitute_var_placeholders, var_name_to_env_key,
@@ -67,18 +69,20 @@ pub use interactive_md::{
     UI_RPC_SOCKET_ENV, UI_RPC_VARS_JSON_ENV,
 };
 pub use macro_engine::{
-    apply_dir_picker_macros, apply_dir_picker_macros_raw, apply_file_picker_macros,
-    apply_file_picker_macros_raw, apply_runtime_mode_args, clear_command_cache,
-    current_clock_in_timezone, current_local_clock, detect_color_mode, detect_tty_mode,
-    evaluate_color_mode, evaluate_tty_mode, expand_concat_macros, extract_first_message_macro,
+    apply_datetime_picker_macros, apply_datetime_picker_macros_raw, apply_dir_picker_macros,
+    apply_dir_picker_macros_raw, apply_file_picker_macros, apply_file_picker_macros_raw,
+    apply_runtime_mode_args, clear_command_cache, current_clock_in_timezone, current_local_clock,
+    detect_color_mode, detect_tty_mode, evaluate_color_mode, evaluate_tty_mode,
+    expand_concat_macros, extract_datetime_picker_spec, extract_first_message_macro,
     extract_info_macro_path, extract_menu_macro_path, extract_picker_spec, extract_toasts,
     find_info_macro_span, find_menu_macro_span, find_message_macro_span, format_utc_offset,
     full_file_location, get_runtime_path_mode, init_no_save_mode, init_runtime_path_mode,
     interpolate_placeholders, interpolate_placeholders_with_doc_vars, is_no_save_mode,
     is_valid_timezone, parse_markdown_frontmatter, parse_markdown_frontmatter_full,
     parse_picker_macro, posix_shell_quote, resolve_config_dot_path, resolve_dev_dir,
-    resolve_fonts_dir, resolve_timezone_display_info, resolve_workspace_version, set_no_save_mode,
-    set_runtime_path_mode, shell_quote_for_context, split_info_macro_allow_commands, LocalClockNow,
+    resolve_fonts_dir, resolve_frontmatter_and_vars, resolve_timezone_display_info,
+    resolve_workspace_version, set_no_save_mode, set_runtime_path_mode, shell_quote_for_context,
+    split_info_macro_allow_commands, DateTimePickerKind, DateTimePickerSpec, LocalClockNow,
     MacroContext, MarkdownFrontmatter, MessageMacroData, PickerSpec, RuntimePathMode,
     TimezoneDisplayInfo, ToastNotification, ToastSeverity, ENV_NO_SAVE, NO_SAVE_ERROR_MSG,
 };
@@ -104,6 +108,7 @@ pub use shortcuts::{
     resolve_builtin_description, resolve_shortcuts_path, save_shortcuts, validate_key_spec,
     ShortcutEntry, ShortcutsConfig, BUILTIN_ACTIONS, SHORTCUTS_HEADER,
 };
+pub use spinner::{register_unicode_detector, spinner_unicode_enabled, Spinner, SpinnerStyle};
 pub use syntax::{
     classify_scope_stack, detect_syntax, global_syntax_set, highlight_text_lines,
     DocumentHighlighter, SyntaxSpan, SyntaxToken, MAX_HIGHLIGHT_LINES, MAX_HIGHLIGHT_LINE_BYTES,

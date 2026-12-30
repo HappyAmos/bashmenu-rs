@@ -5083,10 +5083,11 @@ fn test_themeedit_background_type_and_gradient_controls() {
         })
         .collect();
     assert!(solid_kinds.contains(&TokenKind::BackgroundType));
+    assert!(!solid_kinds.contains(&TokenKind::WallpaperRenderer));
     assert!(!solid_kinds.contains(&TokenKind::WallpaperImage));
     assert!(!solid_kinds.contains(&TokenKind::GradientStart));
 
-    // 2. Cycle Solid -> Image: shows wallpaper tokens including Text-Mode Fallback
+    // 2. Cycle Solid -> Image: shows wallpaper tokens including Background Renderer & Text-Mode Fallback
     state.cycle_background_type();
     assert_eq!(state.effective_background_type(), BackgroundType::Image);
     let img_kinds: Vec<TokenKind> = state
@@ -5097,11 +5098,12 @@ fn test_themeedit_background_type_and_gradient_controls() {
             _ => None,
         })
         .collect();
+    assert!(img_kinds.contains(&TokenKind::WallpaperRenderer));
     assert!(img_kinds.contains(&TokenKind::WallpaperImage));
     assert!(img_kinds.contains(&TokenKind::WallpaperFallback));
     assert!(!img_kinds.contains(&TokenKind::GradientStart));
 
-    // 3. Cycle Image -> Gradient: shows Gradient controls + Mode, hides WallpaperImage
+    // 3. Cycle Image -> Gradient: shows Gradient controls + Renderer + Mode, hides WallpaperImage
     state.cycle_background_type();
     assert_eq!(state.effective_background_type(), BackgroundType::Gradient);
     let grad_kinds: Vec<TokenKind> = state
@@ -5112,12 +5114,35 @@ fn test_themeedit_background_type_and_gradient_controls() {
             _ => None,
         })
         .collect();
+    assert!(grad_kinds.contains(&TokenKind::WallpaperRenderer));
     assert!(grad_kinds.contains(&TokenKind::GradientStart));
     assert!(grad_kinds.contains(&TokenKind::GradientEnd));
     assert!(grad_kinds.contains(&TokenKind::GradientDirection));
     assert!(grad_kinds.contains(&TokenKind::GradientStyle));
     assert!(grad_kinds.contains(&TokenKind::WallpaperMode));
     assert!(!grad_kinds.contains(&TokenKind::WallpaperImage));
+
+    // 3b. Toggle Background Renderer between Full Pixel (default) and ANSI
+    assert!(!state.prefers_ansi_renderer());
+    state.toggle_wallpaper_renderer();
+    assert!(state.prefers_ansi_renderer());
+    assert_eq!(
+        state
+            .current_theme
+            .wallpaper_config()
+            .and_then(|w| w.renderer),
+        Some("ansi".to_string())
+    );
+    // Resetting Background Renderer via Delete resets only renderer without wiping gradient
+    assert!(state.select_token_by_key("renderer"));
+    let reset_msg = state.reset_selected_token_to_default();
+    assert!(reset_msg.is_some());
+    assert!(!state.prefers_ansi_renderer());
+    assert_eq!(state.effective_background_type(), BackgroundType::Gradient);
+    // Second Delete when already Full Pixel (None) is a no-op and does not dirty state
+    state.is_modified = false;
+    assert!(state.reset_selected_token_to_default().is_none());
+    assert!(!state.is_modified);
 
     // 4. Test gradient color/direction/style mutations
     state.set_gradient_color(true, "#123456".to_string());

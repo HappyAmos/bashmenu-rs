@@ -764,6 +764,7 @@ impl Pager {
 
     /// Runs the interactive pager event loop until the user exits.
     pub fn run(&mut self) -> anyhow::Result<()> {
+        let unicode_before = bashmenu_tui::unicode_fonts_enabled();
         let use_fb = std::env::var("BASHMENU_FB_DISABLE").as_deref() != Ok("1")
             && bashmenu_tui::is_linux_console()
             && bashmenu_tui::is_framebuffer_available();
@@ -803,7 +804,12 @@ impl Pager {
 
         let prev_cols = self.cols;
         self.query_size();
-        if self.cols != prev_cols && (self.args.wrap_text || self.args.markdown) {
+        // `/dev/fb0` TTF initialization flips `unicode_fonts_enabled()` on bare
+        // `TERM=linux` consoles, so re-render Markdown if that state changed.
+        let unicode_changed = bashmenu_tui::unicode_fonts_enabled() != unicode_before;
+        if (self.cols != prev_cols && (self.args.wrap_text || self.args.markdown))
+            || (unicode_changed && self.args.markdown)
+        {
             self.rebuild_lines();
         }
         self.clamp_top();

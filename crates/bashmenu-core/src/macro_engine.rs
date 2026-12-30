@@ -663,11 +663,12 @@ impl<'a> MacroContext<'a> {
             .unwrap_or_else(|| DEFAULT_ABOUT_MD.to_string());
 
         let (mut fm, body) = parse_markdown_frontmatter_full(&raw);
-        let raw_title = fm
-            .title
-            .unwrap_or_else(|| "Current Bashmenu Environment".to_string());
-        fm.title = Some(interpolate_placeholders(&raw_title, self));
-        let rendered_body = interpolate_placeholders(body, self);
+        let empty_vars = std::collections::BTreeMap::new();
+        let doc_vars = resolve_frontmatter_and_vars(&mut fm, body, &empty_vars, self);
+        if fm.title.is_none() {
+            fm.title = Some("Current Bashmenu Environment".to_string());
+        }
+        let rendered_body = interpolate_placeholders_with_doc_vars(body, self, &doc_vars);
         (fm, rendered_body)
     }
 
@@ -739,18 +740,11 @@ impl<'a> MacroContext<'a> {
         })?;
 
         let (mut fm, body) = parse_markdown_frontmatter_full(&raw);
-        let body_vars = crate::interactive_md::extract_imh_body_vars(body);
-        let doc_vars = crate::interactive_md::resolve_imh_vars(&fm.vars, &body_vars, caller_vars);
-        fm.vars = doc_vars.clone();
-
         let doc_ctx = self
             .clone()
             .with_allow_command_macros(self.allow_command_macros && macro_allow_commands);
-        if let Some(ref t) = fm.title {
-            fm.title = Some(interpolate_placeholders_with_doc_vars(
-                t, &doc_ctx, &doc_vars,
-            ));
-        } else {
+        let doc_vars = resolve_frontmatter_and_vars(&mut fm, body, caller_vars, &doc_ctx);
+        if fm.title.is_none() {
             let fallback_title = resolved
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -818,6 +812,28 @@ fn yaml_scalar_to_string(val: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// Parses a positive refresh interval in seconds from a string (`"5"`, `"5s"`).
+fn parse_refresh_seconds_str(s: &str) -> Option<u64> {
+    let trimmed = s.trim();
+    let cleaned = trimmed
+        .strip_suffix('s')
+        .or_else(|| trimmed.strip_suffix('S'))
+        .unwrap_or(trimmed)
+        .trim();
+    cleaned.parse::<u64>().ok().filter(|&n| n > 0)
+}
+
+/// Returns `true` if a caller-supplied `refresh` override explicitly disables auto-refresh.
+fn is_refresh_disabled_str(s: &str) -> bool {
+    let t = s.trim();
+    t.is_empty()
+        || t == "0"
+        || t.eq_ignore_ascii_case("0s")
+        || t.eq_ignore_ascii_case("false")
+        || t.eq_ignore_ascii_case("off")
+        || t.eq_ignore_ascii_case("none")
+}
+
 /// Parses a positive refresh interval in seconds (`5`, `"5"`, `"5s"`).
 /// Returns `None` for `0`, negative numbers, `false`, or invalid strings.
 fn parse_refresh_seconds(val: &serde_json::Value) -> Option<u64> {
@@ -828,38 +844,155 @@ fn parse_refresh_seconds(val: &serde_json::Value) -> Option<u64> {
         return (n > 0).then_some(n as u64);
     }
     if let Some(s) = val.as_str() {
-        let trimmed = s.trim();
-        let cleaned = trimmed
-            .strip_suffix('s')
-            .or_else(|| trimmed.strip_suffix('S'))
-            .unwrap_or(trimmed)
-            .trim();
-        if let Ok(n) = cleaned.parse::<u64>() {
-            return (n > 0).then_some(n);
-        }
+        return parse_refresh_seconds_str(s);
     }
     None
+}
+
+/// Parses a percentage value from a string (`"80"`, `"80%"`), clamped to `1..=100`.
+fn parse_percent_str(s: &str) -> Option<u16> {
+    let cleaned = s.trim().trim_end_matches('%').trim();
+    cleaned
+        .parse::<u16>()
+        .ok()
+        .filter(|&n| n > 0)
+        .map(|n| n.clamp(1, 100))
 }
 
 /// Parses a percentage value (`80`, `"80"`, `"80%"`) from a YAML value, clamped to `1..=100`.
 fn parse_percent_value(val: &serde_json::Value) -> Option<u16> {
     if let Some(n) = val.as_u64() {
-        return Some((n as u16).clamp(1, 100));
+        return (n >= 1).then_some(n.min(100) as u16);
     }
     if let Some(n) = val.as_i64() {
-        if n > 0 {
-            return Some((n as u16).clamp(1, 100));
-        }
+        return (n >= 1).then_some(n.min(100) as u16);
     }
     if let Some(s) = val.as_str() {
-        let cleaned = s.trim().trim_end_matches('%').trim();
-        if let Ok(n) = cleaned.parse::<u16>() {
-            if n > 0 {
-                return Some(n.clamp(1, 100));
-            }
-        }
+        return parse_percent_str(s);
     }
     None
+}
+
+/// Returns `true` if `raw_title` contains an unescaped `{var:title}` reference
+/// (case-insensitive), indicating a template title such as `"Dash: {var:title}"`.
+fn title_references_var_title(raw_title: &str) -> bool {
+    let bytes = raw_title.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = raw_title[cursor..].find("{var:") {
+        let start = cursor + rel;
+        if start > 0 && bytes[start - 1] == b'{' {
+            cursor = start + 5;
+            continue;
+        }
+        if let Some(end_rel) = raw_title[start + 5..].find('}') {
+            let name = &raw_title[start + 5..start + 5 + end_rel];
+            if crate::interactive_md::normalize_var_key(name) == "title" {
+                return true;
+            }
+            cursor = start + 5 + end_rel + 1;
+        } else {
+            break;
+        }
+    }
+    false
+}
+
+/// Resolves `[IMH]` / `{info:...}` frontmatter settings and `{var:<name>}` document
+/// parameters in a single consistent pass:
+///
+/// 1. Merges `fm.vars < <body data-*> < caller_vars`.
+/// 2. Applies valid overrides for `width`, `height`, `refresh`, `refresh_action`,
+///    and `title` onto `fm` so the active window/timer stays in sync with `{var:...}`.
+///    (`interactive` is always read-only from frontmatter and cannot be flipped by callers.)
+/// 3. Resolves document-defined `fm.title` templates once without ever expanding
+///    macros inside caller-supplied `--var title=...` values.
+/// 4. Exposes all active frontmatter keys (`title`, `width`, `height`, `interactive`,
+///    `refresh`, `refresh_action`) in the returned `doc_vars` map and stores it in
+///    `fm.vars` for both Markdown `{var:...}` placeholders and script `BASHMENU_VAR_*`.
+pub fn resolve_frontmatter_and_vars(
+    fm: &mut MarkdownFrontmatter,
+    body: &str,
+    caller_vars: &std::collections::BTreeMap<String, String>,
+    ctx: &MacroContext<'_>,
+) -> std::collections::BTreeMap<String, String> {
+    let body_vars = crate::interactive_md::extract_imh_body_vars(body);
+    let mut doc_vars = crate::interactive_md::resolve_imh_vars(&fm.vars, &body_vars, caller_vars);
+
+    // 1. width / height overrides
+    if let Some(raw_w) = doc_vars.get("width").cloned() {
+        if let Some(w) = parse_percent_str(&raw_w) {
+            fm.width = Some(w);
+        } else if fm.width.is_none() {
+            doc_vars.remove("width");
+        }
+    }
+    if let Some(w) = fm.width {
+        doc_vars.insert("width".to_string(), w.to_string());
+    }
+
+    if let Some(raw_h) = doc_vars.get("height").cloned() {
+        if let Some(h) = parse_percent_str(&raw_h) {
+            fm.height = Some(h);
+        } else if fm.height.is_none() {
+            doc_vars.remove("height");
+        }
+    }
+    if let Some(h) = fm.height {
+        doc_vars.insert("height".to_string(), h.to_string());
+    }
+
+    // 2. refresh override (supports "10", "10s", or "0"/"false"/"off"/"none" to disable)
+    if let Some(raw_r) = doc_vars.get("refresh").cloned() {
+        if is_refresh_disabled_str(&raw_r) {
+            fm.refresh = None;
+            doc_vars.insert("refresh".to_string(), "0".to_string());
+        } else if let Some(secs) = parse_refresh_seconds_str(&raw_r) {
+            fm.refresh = Some(secs);
+            doc_vars.insert("refresh".to_string(), secs.to_string());
+        } else if let Some(secs) = fm.refresh {
+            doc_vars.insert("refresh".to_string(), secs.to_string());
+        } else {
+            doc_vars.remove("refresh");
+        }
+    } else if let Some(secs) = fm.refresh {
+        doc_vars.insert("refresh".to_string(), secs.to_string());
+    }
+
+    // 3. refresh_action override
+    if let Some(raw_act) = doc_vars.get("refresh_action").cloned() {
+        let cleaned = raw_act.trim().trim_start_matches('#').to_string();
+        if cleaned.is_empty() {
+            fm.refresh_action = None;
+            doc_vars.remove("refresh_action");
+        } else {
+            fm.refresh_action = Some(cleaned.clone());
+            doc_vars.insert("refresh_action".to_string(), cleaned);
+        }
+    } else if let Some(ref act) = fm.refresh_action {
+        doc_vars.insert("refresh_action".to_string(), act.clone());
+    }
+
+    // 4. interactive is always read-only from frontmatter
+    doc_vars.insert("interactive".to_string(), fm.interactive.to_string());
+
+    // 5. title: resolve document-defined templates without expanding caller `--var title=...`
+    if let Some(raw_title) = fm.title.clone() {
+        if title_references_var_title(&raw_title) {
+            let resolved = interpolate_placeholders_with_doc_vars(&raw_title, ctx, &doc_vars);
+            fm.title = Some(resolved);
+        } else if let Some(override_title) = doc_vars.get("title").cloned() {
+            fm.title = Some(override_title);
+        } else {
+            let resolved = interpolate_placeholders_with_doc_vars(&raw_title, ctx, &doc_vars);
+            fm.title = Some(resolved.clone());
+            doc_vars.insert("title".to_string(), resolved);
+        }
+    } else if let Some(override_title) = doc_vars.get("title").cloned() {
+        fm.title = Some(override_title);
+    }
+
+    fm.vars = doc_vars.clone();
+    doc_vars
 }
 
 /// Parses optional YAML frontmatter (`--- ... ---`) at the top of a Markdown
@@ -3027,6 +3160,167 @@ fn apply_dir_picker_macros_inner(
 
     res
 }
+
+/// Which modular date/time picker modal a `.mnu` macro requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DateTimePickerKind {
+    /// `{date_picker...}`
+    Date,
+    /// `{time_picker...}`
+    Time,
+    /// `{datetime_picker...}`
+    DateTime,
+}
+
+/// Parsed specification for `{date_picker...}`, `{time_picker...}`, or `{datetime_picker...}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DateTimePickerSpec {
+    /// Picker variant to open.
+    pub kind: DateTimePickerKind,
+    /// When `true`, open time spinner in 24-hour mode (defaults to `false` = 12h AM/PM).
+    pub use_24h: bool,
+    /// When `true`, include seconds column (defaults to `false`).
+    pub show_seconds: bool,
+    /// When `true`, start calendar weeks on Monday (defaults to `false` = Sunday).
+    pub monday_first: bool,
+    /// When `true`, fill leading/trailing empty calendar slots with dimmed prev/next-month dates (defaults to `true`).
+    pub show_adjacent_days: bool,
+    /// When `true`, skip POSIX shell quoting during substitution.
+    pub is_raw: bool,
+}
+
+/// Regular expression matching `{date_picker...}`, `{time_picker...}`, and `{datetime_picker...}`.
+static DATETIME_PICKER_MACRO_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+    Regex::new(r"\{(date_picker|time_picker|datetime_picker)(?::([^{}]*))?\}").unwrap()
+});
+
+/// Returns `true` when the `{` at byte index `brace_pos` is escaped by an odd number
+/// of immediately preceding `{` characters (e.g. `{{date_picker}}`).
+fn is_escaped_open_brace(text: &str, brace_pos: usize) -> bool {
+    let preceding = text[..brace_pos]
+        .bytes()
+        .rev()
+        .take_while(|&b| b == b'{')
+        .count();
+    preceding % 2 == 1
+}
+
+/// Parses optional colon-delimited flags (`:24h`, `:12h`, `:seconds`/`:sec`, `:mon`/`:sun`, `:adjacent`/`:no-adjacent`, `:raw`)
+/// from a date/time picker macro specification.
+fn parse_datetime_picker_flags(kind: DateTimePickerKind, spec: Option<&str>) -> DateTimePickerSpec {
+    let mut out = DateTimePickerSpec {
+        kind,
+        use_24h: false,
+        show_seconds: false,
+        monday_first: false,
+        show_adjacent_days: true,
+        is_raw: false,
+    };
+    if let Some(raw) = spec {
+        for tok in raw.split(':').map(str::trim).filter(|s| !s.is_empty()) {
+            match tok.to_ascii_lowercase().as_str() {
+                "24h" | "24" => out.use_24h = true,
+                "12h" | "12" => out.use_24h = false,
+                "seconds" | "sec" | "s" => out.show_seconds = true,
+                "mon" | "monday" => out.monday_first = true,
+                "sun" | "sunday" => out.monday_first = false,
+                "adjacent" | "adj" => out.show_adjacent_days = true,
+                "no-adjacent" | "no-adj" | "noadjacent" | "noadj" => out.show_adjacent_days = false,
+                "raw" => out.is_raw = true,
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Extracts the first unescaped `{date_picker...}`, `{time_picker...}`, or `{datetime_picker...}`
+/// directive from an action string (skipping double-brace `{{...}}` literals).
+pub fn extract_datetime_picker_spec(action_str: &str) -> Option<DateTimePickerSpec> {
+    let mut search_from = 0usize;
+    while let Some(caps) = DATETIME_PICKER_MACRO_RE.captures(&action_str[search_from..]) {
+        let full = caps.get(0)?;
+        let abs_start = search_from + full.start();
+        if is_escaped_open_brace(action_str, abs_start) {
+            search_from += full.end();
+            continue;
+        }
+        let kind = match caps.get(1)?.as_str() {
+            "date_picker" => DateTimePickerKind::Date,
+            "time_picker" => DateTimePickerKind::Time,
+            "datetime_picker" => DateTimePickerKind::DateTime,
+            _ => return None,
+        };
+        return Some(parse_datetime_picker_flags(
+            kind,
+            caps.get(2).map(|m| m.as_str()),
+        ));
+    }
+    None
+}
+
+/// Substitutes `{date_picker...}`, `{time_picker...}`, or `{datetime_picker...}` macros
+/// of `kind` with POSIX shell quoting (unless `:raw` is set on the macro).
+pub fn apply_datetime_picker_macros(
+    template_str: &str,
+    kind: DateTimePickerKind,
+    chosen: &str,
+) -> String {
+    apply_datetime_picker_macros_inner(template_str, kind, chosen, true)
+}
+
+/// Substitutes `{date_picker...}`, `{time_picker...}`, or `{datetime_picker...}` macros
+/// of `kind` without POSIX shell quoting.
+pub fn apply_datetime_picker_macros_raw(
+    template_str: &str,
+    kind: DateTimePickerKind,
+    chosen: &str,
+) -> String {
+    apply_datetime_picker_macros_inner(template_str, kind, chosen, false)
+}
+
+/// Core substitution pass for date/time picker macros, skipping double-brace escaped literals.
+fn apply_datetime_picker_macros_inner(
+    template_str: &str,
+    kind: DateTimePickerKind,
+    chosen: &str,
+    shell_quote: bool,
+) -> String {
+    let target_name = match kind {
+        DateTimePickerKind::Date => "date_picker",
+        DateTimePickerKind::Time => "time_picker",
+        DateTimePickerKind::DateTime => "datetime_picker",
+    };
+    if !template_str.contains(target_name) {
+        return template_str.to_string();
+    }
+
+    let mut res = template_str.to_string();
+    let mut search_from = 0usize;
+    while let Some(caps) = DATETIME_PICKER_MACRO_RE.captures(&res[search_from..]) {
+        let full = caps.get(0).unwrap();
+        let start = search_from + full.start();
+        let end = search_from + full.end();
+        if is_escaped_open_brace(&res, start) {
+            search_from = end;
+            continue;
+        }
+        let m_type = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        if m_type != target_name {
+            search_from = end;
+            continue;
+        }
+        let spec = parse_datetime_picker_flags(kind, caps.get(2).map(|m| m.as_str()));
+        let replacement = if shell_quote && !spec.is_raw {
+            shell_quote_for_context(&res, start, chosen)
+        } else {
+            chosen.to_string()
+        };
+        res.replace_range(start..end, &replacement);
+        search_from = start + replacement.len();
+    }
+    res
+}
 /// Regular expression matching toast macro directives `{toast:[duration:]"message"}`.
 static TOAST_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
     Regex::new(r#"\{toast:\s*(?:(\d+(?:\.\d+)?)\s*:\s*)?(?:"([^"]*)"|'([^']*)'|([^}]+))\s*\}"#)
@@ -4810,5 +5104,178 @@ Body text
 
         let (fm5, _) = parse_markdown_frontmatter_full("---\nrefresh: \"5ss\"\n---\nBody\n");
         assert_eq!(fm5.refresh, None);
+    }
+
+    #[test]
+    fn resolve_frontmatter_exposes_all_keys_and_honors_caller_overrides() {
+        let cfg = crate::BashMenuConfig::default();
+        let ctx = MacroContext::new(&cfg);
+
+        // 1. All 6 top-level frontmatter keys are automatically exposed as `{var:...}`
+        let raw = r#"---
+title: "Rollout Monitor ({var:refresh}s)"
+width: 78%
+height: 85%
+interactive: true
+refresh: 30
+refresh_action: refresh_actions
+---
+# {var:title}
+Size: {var:width}x{var:height} | Interactive: {var:interactive} | Refresh: {var:refresh}s ({var:refresh_action})
+"#;
+        let (mut fm, body) = parse_markdown_frontmatter_full(raw);
+        let empty = std::collections::BTreeMap::new();
+        let doc_vars = resolve_frontmatter_and_vars(&mut fm, body, &empty, &ctx);
+        assert_eq!(fm.title.as_deref(), Some("Rollout Monitor (30s)"));
+        assert_eq!(fm.width, Some(78));
+        assert_eq!(fm.height, Some(85));
+        assert!(fm.interactive);
+        assert_eq!(fm.refresh, Some(30));
+        assert_eq!(fm.refresh_action.as_deref(), Some("refresh_actions"));
+        assert_eq!(
+            doc_vars.get("title").map(String::as_str),
+            Some("Rollout Monitor (30s)")
+        );
+        assert_eq!(doc_vars.get("width").map(String::as_str), Some("78"));
+        assert_eq!(doc_vars.get("height").map(String::as_str), Some("85"));
+        assert_eq!(
+            doc_vars.get("interactive").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(doc_vars.get("refresh").map(String::as_str), Some("30"));
+        assert_eq!(
+            doc_vars.get("refresh_action").map(String::as_str),
+            Some("refresh_actions")
+        );
+
+        let rendered = interpolate_placeholders_with_doc_vars(body, &ctx, &doc_vars);
+        assert!(rendered.contains("# Rollout Monitor (30s)"));
+        assert!(
+            rendered.contains("Size: 78x85 | Interactive: true | Refresh: 30s (refresh_actions)")
+        );
+
+        // 2. Caller `--var` overrides update both `fm` and `doc_vars`, while `interactive`
+        //    remains read-only and caller `title` is never macro-expanded.
+        let raw_static = r#"---
+title: "Original"
+width: 70%
+height: 80%
+interactive: false
+refresh: 30
+refresh_action: old_action
+---
+Body: {var:title} | {var:width}x{var:height} | {var:refresh}s | {var:refresh_action} | {var:interactive}
+"#;
+        let (mut fm2, body2) = parse_markdown_frontmatter_full(raw_static);
+        let mut caller = std::collections::BTreeMap::new();
+        caller.insert(
+            "title".to_string(),
+            "Custom {command:echo PWNED}".to_string(),
+        );
+        caller.insert("width".to_string(), "95%".to_string());
+        caller.insert("height".to_string(), "90".to_string());
+        caller.insert("refresh".to_string(), "10s".to_string());
+        caller.insert("refresh-action".to_string(), "#new_action".to_string());
+        caller.insert("interactive".to_string(), "true".to_string());
+
+        let doc_vars2 = resolve_frontmatter_and_vars(&mut fm2, body2, &caller, &ctx);
+        assert_eq!(fm2.title.as_deref(), Some("Custom {command:echo PWNED}"));
+        assert_eq!(fm2.width, Some(95));
+        assert_eq!(fm2.height, Some(90));
+        assert_eq!(fm2.refresh, Some(10));
+        assert_eq!(fm2.refresh_action.as_deref(), Some("new_action"));
+        assert!(!fm2.interactive, "caller must not flip interactive to true");
+        assert_eq!(
+            doc_vars2.get("interactive").map(String::as_str),
+            Some("false")
+        );
+        assert_eq!(doc_vars2.get("refresh").map(String::as_str), Some("10"));
+        assert_eq!(doc_vars2.get("width").map(String::as_str), Some("95"));
+
+        // 3. `--var refresh=0` disables auto-refresh and exposes `"0"`; invalid values preserve existing `fm.refresh`.
+        let (mut fm3, body3) =
+            parse_markdown_frontmatter_full("---\nrefresh: 30\n---\n{var:refresh}\n");
+        let mut disable = std::collections::BTreeMap::new();
+        disable.insert("refresh".to_string(), "0".to_string());
+        let doc_vars3 = resolve_frontmatter_and_vars(&mut fm3, body3, &disable, &ctx);
+        assert_eq!(fm3.refresh, None);
+        assert_eq!(doc_vars3.get("refresh").map(String::as_str), Some("0"));
+
+        let (mut fm4, body4) =
+            parse_markdown_frontmatter_full("---\nrefresh: 30\n---\n{var:refresh}\n");
+        let mut bogus = std::collections::BTreeMap::new();
+        bogus.insert("refresh".to_string(), "banana".to_string());
+        let doc_vars4 = resolve_frontmatter_and_vars(&mut fm4, body4, &bogus, &ctx);
+        assert_eq!(fm4.refresh, Some(30));
+        assert_eq!(doc_vars4.get("refresh").map(String::as_str), Some("30"));
+    }
+
+    #[test]
+    fn test_datetime_picker_macros_extract_and_substitute() {
+        let s1 = extract_datetime_picker_spec("echo {date_picker:mon}").unwrap();
+        assert_eq!(s1.kind, DateTimePickerKind::Date);
+        assert!(s1.monday_first);
+        assert!(s1.show_adjacent_days);
+        assert!(!s1.use_24h);
+
+        let s1_noadj = extract_datetime_picker_spec("echo {date_picker:NO-ADJACENT}").unwrap();
+        assert_eq!(s1_noadj.kind, DateTimePickerKind::Date);
+        assert!(!s1_noadj.show_adjacent_days);
+
+        let s1_noadj2 = extract_datetime_picker_spec("echo {date_picker:noadj}").unwrap();
+        assert!(!s1_noadj2.show_adjacent_days);
+
+        let s1_adj =
+            extract_datetime_picker_spec("echo {datetime_picker:no-adj:adjacent}").unwrap();
+        assert_eq!(s1_adj.kind, DateTimePickerKind::DateTime);
+        assert!(s1_adj.show_adjacent_days);
+
+        assert_eq!(
+            apply_datetime_picker_macros(
+                "echo {date_picker:no-adjacent}",
+                DateTimePickerKind::Date,
+                "2026-12-28"
+            ),
+            "echo '2026-12-28'"
+        );
+
+        let s2 = extract_datetime_picker_spec("echo {time_picker:24h:seconds}").unwrap();
+        assert_eq!(s2.kind, DateTimePickerKind::Time);
+        assert!(s2.use_24h);
+        assert!(s2.show_seconds);
+
+        let s3 = extract_datetime_picker_spec("echo {datetime_picker:raw}").unwrap();
+        assert_eq!(s3.kind, DateTimePickerKind::DateTime);
+        assert!(s3.is_raw);
+        assert!(!s3.use_24h);
+
+        // Shell-quoted by default (protects space in "01:30 PM"), unquoted with :raw
+        assert_eq!(
+            apply_datetime_picker_macros(
+                "at {time_picker} && echo {date_picker}",
+                DateTimePickerKind::Time,
+                "01:30 PM"
+            ),
+            "at '01:30 PM' && echo {date_picker}"
+        );
+        assert_eq!(
+            apply_datetime_picker_macros(
+                "echo {datetime_picker:raw}",
+                DateTimePickerKind::DateTime,
+                "2026-12-28 01:30 PM"
+            ),
+            "echo 2026-12-28 01:30 PM"
+        );
+
+        // Escaped double braces must be ignored as literal text
+        assert_eq!(extract_datetime_picker_spec("echo {{date_picker}}"), None);
+        assert_eq!(
+            apply_datetime_picker_macros(
+                "echo {{date_picker}} {date_picker}",
+                DateTimePickerKind::Date,
+                "2026-12-28"
+            ),
+            "echo {{date_picker}} '2026-12-28'"
+        );
     }
 }

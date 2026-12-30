@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.22] - 2026-12-30
+
+### Added
+- feat(exp): spinners, container align/valign, wallpaper.renderer, notes-digest overhaul, and Section 6 roadmap (#278)
+- feat(exp): bm-kitty terminal/proxy, calendar & pickers, 25 Unicode fonts, scroll fixes & docs (#275)
+- feat(imh,clock): frontmatter {var:...} overrides, in-place action refresh, and background timer alerts (#274)
+- feat(plugins,imh): add gh-actions workflow monitor plugin and modal IMH popup (#273)
+
+### Changed
+- chore(docs,defaults): sync shortcuts header, clean bashmenu.yml & Nagatha sweep #2 (#276)
+
 ## [0.1.21] - 2026-12-28
 
 ### Added
@@ -603,7 +614,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial tagged release of the BashMenu-RS workspace and companion CLI tools (`bashmenu`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`, `bmpager`, `cheat`, `ymlcheck`).
 
-[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.21...HEAD
+[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.22...HEAD
+[0.1.22]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.21...v0.1.22
 [0.1.21]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.18...v0.1.19

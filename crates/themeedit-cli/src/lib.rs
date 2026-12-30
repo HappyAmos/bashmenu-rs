@@ -151,6 +151,8 @@ pub enum TokenKind {
     ToastChar,
     /// Primary background type ("Solid", "Image", or "Gradient")
     BackgroundType,
+    /// Background renderer preference ("Full Pixel" or "ANSI")
+    WallpaperRenderer,
     /// Background wallpaper image path
     WallpaperImage,
     /// Background wallpaper opacity factor
@@ -204,6 +206,7 @@ impl TokenItem {
             | TokenKind::ThemeEditLayout
             | TokenKind::ModalLayout(_) => TokenCategory::Layouts,
             TokenKind::BackgroundType
+            | TokenKind::WallpaperRenderer
             | TokenKind::WallpaperImage
             | TokenKind::WallpaperOpacity
             | TokenKind::WallpaperScaling
@@ -875,6 +878,18 @@ impl ThemeEditorState {
                 kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::Clock),
             },
             TokenItem {
+                label: "Date Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::DatePicker),
+            },
+            TokenItem {
+                label: "Time Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::TimePicker),
+            },
+            TokenItem {
+                label: "Date & Time Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::DateTimePicker),
+            },
+            TokenItem {
                 label: "Indicator".to_string(),
                 kind: TokenKind::Indicator,
             },
@@ -905,6 +920,10 @@ impl ThemeEditorState {
             TokenItem {
                 label: "Background Type".to_string(),
                 kind: TokenKind::BackgroundType,
+            },
+            TokenItem {
+                label: "Background Renderer".to_string(),
+                kind: TokenKind::WallpaperRenderer,
             },
             TokenItem {
                 label: "Wallpaper Image".to_string(),
@@ -1551,6 +1570,13 @@ impl ThemeEditorState {
                 BackgroundType::Image => "Image".to_string(),
                 BackgroundType::Gradient => "Gradient".to_string(),
             },
+            TokenKind::WallpaperRenderer => {
+                if self.prefers_ansi_renderer() {
+                    "ANSI".to_string()
+                } else {
+                    "Full Pixel".to_string()
+                }
+            }
             TokenKind::WallpaperImage => {
                 if let Some(wp) = self.current_theme.wallpaper_config() {
                     if let Some(img) = &wp.image {
@@ -1834,6 +1860,19 @@ impl ThemeEditorState {
                     self.set_color_token_value(key, default_color);
                     Some(format!("Reset '{}' to monochrome default", token.label))
                 }
+            }
+            // Reset only the renderer override (`Full Pixel` default, omitting
+            // the YAML key) rather than wiping the entire wallpaper/gradient.
+            TokenKind::WallpaperRenderer => {
+                if let Some(mut cfg) = self.current_theme.wallpaper_config() {
+                    if cfg.renderer.is_some() {
+                        cfg.renderer = None;
+                        self.current_theme.background = Some(WallpaperSetting::Config(cfg));
+                        self.is_modified = true;
+                        return Some("Background renderer reset to Full Pixel".to_string());
+                    }
+                }
+                None
             }
             TokenKind::BackgroundType
             | TokenKind::WallpaperImage
@@ -2194,6 +2233,30 @@ impl ThemeEditorState {
             .wallpaper_config()
             .map(|wp| wp.effective_type())
             .unwrap_or(BackgroundType::Solid)
+    }
+
+    /// Returns `true` when the active theme locks its wallpaper/gradient to
+    /// ANSI character-cell block rendering (`renderer: ansi`).
+    pub fn prefers_ansi_renderer(&self) -> bool {
+        self.current_theme
+            .wallpaper_config()
+            .is_some_and(|wp| wp.prefers_ansi_renderer())
+    }
+
+    /// Toggles the active theme's background renderer between Full Pixel
+    /// (default, YAML key omitted) and ANSI character-cell block rendering
+    /// (`renderer: ansi`).
+    pub fn toggle_wallpaper_renderer(&mut self) {
+        let mut cfg = self.current_theme.wallpaper_config().unwrap_or_default();
+        if cfg.prefers_ansi_renderer() {
+            cfg.renderer = None;
+            self.status_message = "Background Renderer: Full Pixel".to_string();
+        } else {
+            cfg.renderer = Some("ansi".to_string());
+            self.status_message = "Background Renderer: ANSI".to_string();
+        }
+        self.current_theme.background = Some(WallpaperSetting::Config(cfg));
+        self.is_modified = true;
     }
 
     /// Returns whether the active theme uses a gradient either as primary background
@@ -2570,6 +2633,9 @@ impl ThemeEditorState {
             K::Mouse => self.current_theme.mouse_layout.as_deref(),
             K::Calculator => self.current_theme.calculator_layout.as_deref(),
             K::Clock => self.current_theme.clock_layout.as_deref(),
+            K::DatePicker => self.current_theme.datepicker_layout.as_deref(),
+            K::TimePicker => self.current_theme.timepicker_layout.as_deref(),
+            K::DateTimePicker => self.current_theme.datetimepicker_layout.as_deref(),
         }
     }
 
@@ -2596,6 +2662,9 @@ impl ThemeEditorState {
             K::Mouse => self.current_theme.mouse_layout = cleaned.clone(),
             K::Calculator => self.current_theme.calculator_layout = cleaned.clone(),
             K::Clock => self.current_theme.clock_layout = cleaned.clone(),
+            K::DatePicker => self.current_theme.datepicker_layout = cleaned.clone(),
+            K::TimePicker => self.current_theme.timepicker_layout = cleaned.clone(),
+            K::DateTimePicker => self.current_theme.datetimepicker_layout = cleaned.clone(),
         }
         self.is_modified = true;
         self.status_message = match cleaned {
@@ -3734,7 +3803,7 @@ impl ThemeEditorState {
                             | TokenKind::WallpaperClustering
                             | TokenKind::WallpaperQuantization
                             | TokenKind::WallpaperFallback => bg_type == BackgroundType::Image,
-                            TokenKind::WallpaperMode => {
+                            TokenKind::WallpaperRenderer | TokenKind::WallpaperMode => {
                                 bg_type == BackgroundType::Image
                                     || bg_type == BackgroundType::Gradient
                             }
@@ -4335,6 +4404,9 @@ impl ThemeEditorState {
                     bashmenu_tui::ModalLayoutKind::Mouse => key == "mouse_layout",
                     bashmenu_tui::ModalLayoutKind::Calculator => key == "calculator_layout",
                     bashmenu_tui::ModalLayoutKind::Clock => key == "clock_layout",
+                    bashmenu_tui::ModalLayoutKind::DatePicker => key == "datepicker_layout",
+                    bashmenu_tui::ModalLayoutKind::TimePicker => key == "timepicker_layout",
+                    bashmenu_tui::ModalLayoutKind::DateTimePicker => key == "datetimepicker_layout",
                 },
                 TokenKind::Indicator => {
                     key == "indicator" || key == "selection_indicator" || key == "cursor_indicator"
@@ -4358,6 +4430,9 @@ impl ThemeEditorState {
                 TokenKind::ToastStyle => key == "toast_style",
                 TokenKind::ToastChar => key == "toast_char",
                 TokenKind::BackgroundType => key == "background_type" || key == "bg_type",
+                TokenKind::WallpaperRenderer => {
+                    key == "wallpaper_renderer" || key == "background_renderer" || key == "renderer"
+                }
                 TokenKind::WallpaperImage => key == "wallpaper" || key == "wallpaper_image",
                 TokenKind::WallpaperOpacity => key == "wallpaper_opacity" || key == "opacity",
                 TokenKind::WallpaperScaling => key == "wallpaper_scaling" || key == "scaling",
@@ -5044,6 +5119,7 @@ pub fn get_token_preview_spans(
             }
         }
         TokenKind::BackgroundType
+        | TokenKind::WallpaperRenderer
         | TokenKind::WallpaperImage
         | TokenKind::WallpaperOpacity
         | TokenKind::WallpaperScaling

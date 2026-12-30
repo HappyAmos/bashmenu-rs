@@ -161,6 +161,10 @@ pub struct MenuView {
     plugin_rows: Vec<PluginDisplayRow>,
     /// Cached `{plugin:<script>}` output lines for `<object type="plugin" />` fragments
     plugin_outputs: std::collections::HashMap<String, Vec<String>>,
+    /// Plugin command keys currently executing in background threads
+    plugin_in_flight: std::collections::HashSet<String>,
+    /// Active spinner animation style for loading placeholders and `<object type="spinner">`
+    spinner_style: crate::spinner::SpinnerStyle,
     /// Active runtime configuration parameters
     pub config: BashMenuConfig,
     /// Background wallpaper compositor for full-window backdrop rendering
@@ -247,6 +251,8 @@ impl MenuView {
             show_dividers: true,
             plugin_rows: Vec::new(),
             plugin_outputs: std::collections::HashMap::new(),
+            plugin_in_flight: std::collections::HashSet::new(),
+            spinner_style: crate::spinner::SpinnerStyle::Braille,
             config,
             wallpaper: None,
             framebuffer_image_mode: false,
@@ -568,6 +574,30 @@ impl MenuView {
         self.layout.has_clock_object()
     }
 
+    /// Returns `true` if the active HTML layout contains an `<object type="spinner" />`
+    /// or any visible menu title/item/gutter/plugin text contains inline `[spinner...]` / `<spinner...>`.
+    pub fn has_spinner_widget(&self) -> bool {
+        if self.layout.has_spinner_object() {
+            return true;
+        }
+        if crate::bbcode::contains_spinner_markup(&self.status_gutter) {
+            return true;
+        }
+        let level = self.current_level();
+        if crate::bbcode::contains_spinner_markup(&level.title)
+            || level
+                .items
+                .iter()
+                .any(|item| crate::bbcode::contains_spinner_markup(&item.label))
+        {
+            return true;
+        }
+        self.plugin_outputs
+            .values()
+            .flatten()
+            .any(|line| crate::bbcode::contains_spinner_markup(line))
+    }
+
     /// Updates the live background clock/timer/stopwatch badge shown in the status
     /// gutter. Returns `true` if changed and a redraw is needed.
     pub fn set_clock_badge(&mut self, badge: Option<String>) -> bool {
@@ -833,6 +863,16 @@ impl MenuView {
     /// Update cached `{plugin:<script>}` outputs for HTML plugin fragments
     pub fn set_plugin_outputs(&mut self, outputs: std::collections::HashMap<String, Vec<String>>) {
         self.plugin_outputs = outputs;
+    }
+
+    /// Update the set of in-flight plugin command keys currently executing in background threads.
+    pub fn set_plugin_in_flight(&mut self, in_flight: std::collections::HashSet<String>) {
+        self.plugin_in_flight = in_flight;
+    }
+
+    /// Update the active spinner animation style used for loading placeholders and layout spinners.
+    pub fn set_spinner_style(&mut self, style: crate::spinner::SpinnerStyle) {
+        self.spinner_style = style;
     }
 
     /// Current active menu items
@@ -2526,6 +2566,7 @@ impl MenuView {
                 border: SectionBorder::None,
                 padding: crate::layout::Padding::default(),
                 align: None,
+                valign: None,
                 data_if: None,
                 token: None,
                 tint: None,
@@ -2563,10 +2604,13 @@ impl MenuView {
 
         let styles_for_measure = self.styles.clone();
         let plugin_outputs_for_measure = self.plugin_outputs.clone();
+        let plugin_in_flight_for_measure = self.plugin_in_flight.clone();
         let safe_macro_ctx_for_measure = macro_ctx.clone().with_allow_command_macros(false);
         let layout_text_ctx_for_measure = crate::layout::LayoutTextContext {
             macro_ctx: Some(&safe_macro_ctx_for_measure),
             plugin_outputs: Some(&plugin_outputs_for_measure),
+            plugin_in_flight: Some(&plugin_in_flight_for_measure),
+            spinner_style: self.spinner_style,
             ..crate::layout::LayoutTextContext::default()
         };
         let generic_content_h = |sec: &crate::layout::SectionDef, avail_w: u16| -> u16 {
@@ -2948,6 +2992,8 @@ impl MenuView {
             menu_depth: Some(self.stack.len().saturating_sub(1)),
             macro_ctx: Some(&safe_macro_ctx),
             plugin_outputs: Some(&self.plugin_outputs),
+            plugin_in_flight: Some(&self.plugin_in_flight),
+            spinner_style: self.spinner_style,
             marquee_offset: self.marquee_tracker.offset,
             marquee_char: Some(&self.styles.marquee_char),
             marquee_gap: Some(self.styles.marquee_gap),
@@ -3640,6 +3686,27 @@ impl MenuView {
                 }
                 _ => {
                     if let Some(hr) = sec.standalone_hr() {
+                        let hr_valign = match &sec.kind {
+                            crate::layout::SectionKind::TableBody(rows) => rows
+                                .first()
+                                .and_then(|r| {
+                                    r.cells
+                                        .iter()
+                                        .find(|c| c.hr.is_some())
+                                        .and_then(|c| c.valign)
+                                        .or(r.valign)
+                                })
+                                .or(sec.valign)
+                                .unwrap_or(bashmenu_core::VAlign::Top),
+                            crate::layout::SectionKind::Widget { .. } => {
+                                sec.valign.unwrap_or(bashmenu_core::VAlign::Top)
+                            }
+                        };
+                        let cur_y = cur_y.saturating_add(bashmenu_core::valign_offset(
+                            hr_valign,
+                            sec_rect.height,
+                            1,
+                        ));
                         let char_expr = &hr.char_expr;
                         let token = &sec.token;
                         let div_char = char_expr
@@ -4468,8 +4535,16 @@ impl MenuView {
 
         _vert_span_guard.finish(buf, &b);
 
-        // 8. Composite background wallpaper if active
-        if self.framebuffer_image_mode {
+        // 8. Composite background wallpaper if active.
+        // Themes locked to `renderer: ansi` bypass pixel-mode transparency
+        // (`Color::Reset`) so `WallpaperCompositor` composites ANSI block cells
+        // directly into the Ratatui buffer even on Kitty / `/dev/fb0 -i`.
+        let use_pixel_wallpaper = self.framebuffer_image_mode
+            && self
+                .wallpaper
+                .as_ref()
+                .is_some_and(|w| !w.config.prefers_ansi_renderer());
+        if use_pixel_wallpaper {
             let wp_active = self
                 .wallpaper
                 .as_ref()
@@ -4501,6 +4576,9 @@ impl MenuView {
                 crate::wallpaper::publish_frame_tints(&[]);
             }
         } else if let Some(compositor) = &mut self.wallpaper {
+            if self.framebuffer_image_mode {
+                crate::wallpaper::publish_frame_tints(&[]);
+            }
             compositor.color_tier = Some(self.styles.tier);
             if let Some(grid) = compositor.get_grid(
                 area.width as usize,
@@ -7860,7 +7938,7 @@ mod tests {
             image: Some("assets/wallpapers/alaska-mountain.png".to_string()),
             ..Default::default()
         };
-        let mut view_solid = MenuView::new(schema, styles.clone(), false, String::new());
+        let mut view_solid = MenuView::new(schema.clone(), styles.clone(), false, String::new());
         view_solid.set_framebuffer_image_mode(true);
         view_solid.set_wallpaper(Some(solid_cfg));
         let mut buf_solid = Buffer::empty(area);
@@ -7869,6 +7947,30 @@ mod tests {
             buf_solid[(0, 0)].bg,
             styles.background,
             "pixel-mode Solid must NOT leave Color::Reset holes even when image is preserved"
+        );
+
+        // 3. Gradient locked to `renderer: ansi` in pixel mode -> composites ANSI cells instead of Color::Reset
+        let ansi_grad_cfg = bashmenu_core::WallpaperConfig {
+            enabled: true,
+            background_type: Some("gradient".to_string()),
+            gradient: Some(bashmenu_core::GradientConfig::default()),
+            renderer: Some("ansi".to_string()),
+            ..Default::default()
+        };
+        let mut view_ansi = MenuView::new(schema, styles.clone(), false, String::new());
+        view_ansi.set_framebuffer_image_mode(true);
+        view_ansi.set_wallpaper(Some(ansi_grad_cfg));
+        let mut buf_ansi = Buffer::empty(area);
+        view_ansi.render(area, &mut buf_ansi);
+        assert_ne!(
+            buf_ansi[(0, 0)].bg,
+            Color::Reset,
+            "renderer: ansi must bypass pixel-mode Color::Reset transparency and composite ANSI cells"
+        );
+        assert_ne!(
+            buf_ansi[(0, 0)].bg,
+            styles.background,
+            "renderer: ansi must actually composite the gradient into the buffer"
         );
     }
 

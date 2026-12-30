@@ -841,5 +841,38 @@ mod tests {
             "solid mode must emit Kitty delete sequence"
         );
         assert!(!state.has_active_wallpaper());
+
+        // Re-enable gradient, then switch to `renderer: ansi` -> must disable and emit delete APC
+        state.set_config(
+            Some(WallpaperConfig {
+                enabled: true,
+                background_type: Some("gradient".to_string()),
+                gradient: Some(bashmenu_core::GradientConfig::default()),
+                ..Default::default()
+            }),
+            Color::Black,
+        );
+        let mut out2 = Vec::new();
+        state.sync_to_writer(&mut out2, 40, 20);
+        assert!(state.has_active_wallpaper());
+
+        state.set_config(
+            Some(WallpaperConfig {
+                enabled: true,
+                background_type: Some("gradient".to_string()),
+                gradient: Some(bashmenu_core::GradientConfig::default()),
+                renderer: Some("ansi".to_string()),
+                ..Default::default()
+            }),
+            Color::Black,
+        );
+        assert!(!state.is_enabled());
+        let mut ansi_clear = Vec::new();
+        state.sync_to_writer(&mut ansi_clear, 40, 20);
+        assert!(
+            !ansi_clear.is_empty(),
+            "renderer: ansi must emit Kitty delete sequence to clear active pixel wallpaper"
+        );
+        assert!(!state.has_active_wallpaper());
     }
 }

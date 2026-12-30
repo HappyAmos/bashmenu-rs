@@ -263,6 +263,18 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock_layout: Option<String>,
 
+    /// Optional HTML layout template name for the Date Picker modal (`modal-datepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datepicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the Time Picker modal (`modal-timepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timepicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the Date & Time Picker modal (`modal-datetimepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datetimepicker_layout: Option<String>,
+
     /// Enable Nerd Fonts rendering
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_nerd_fonts: Option<bool>,
@@ -314,6 +326,11 @@ pub struct Settings {
     /// Horizontal scrolling marquee speed ("fast", "normal", "slow", or milliseconds)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marquee_speed: Option<String>,
+
+    /// Default loading spinner style ("braille", "dots", "arc", "quarter",
+    /// "bounce", "blocks", "clock", "moon", "ascii")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spinner_style: Option<String>,
 
     /// Direct Linux framebuffer (/dev/fb0) rendering ("auto", "true", "false")
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -473,6 +490,10 @@ impl BashMenuConfig {
                         theme.quantization
                     },
                     mode: user.mode.or(theme.mode),
+                    renderer: user
+                        .renderer
+                        .filter(|r| !r.trim().is_empty())
+                        .or(theme.renderer),
                 })
             }
             (Some(user), None) => {
@@ -843,6 +864,12 @@ impl BashMenuConfig {
                     _ => None,
                 };
             }
+            "settings.spinner_style" => {
+                self.settings.spinner_style = match &value {
+                    serde_json::Value::String(s) => Some(s.clone()),
+                    _ => None,
+                };
+            }
             "settings.framebuffer" => {
                 self.settings.framebuffer = match &value {
                     serde_json::Value::String(s) => Some(s.clone()),
@@ -976,6 +1003,9 @@ fn is_typed_settings_field(key: &str) -> bool {
             | "mouse_layout"
             | "calculator_layout"
             | "clock_layout"
+            | "datepicker_layout"
+            | "timepicker_layout"
+            | "datetimepicker_layout"
             | "use_nerd_fonts"
             | "nerd_font_width"
             | "status_gutter"
@@ -989,6 +1019,7 @@ fn is_typed_settings_field(key: &str) -> bool {
             | "modal_animation"
             | "modal_animation_speed"
             | "marquee_speed"
+            | "spinner_style"
             | "framebuffer"
             | "framebuffer_font"
             | "tty_mouse_enabled"

@@ -54,7 +54,11 @@ pub fn solve_window_rect(outer: Rect, body: &BodyDef, dir: TextDir) -> Rect {
         ResolvedAlign::Center => outer.x.saturating_add(outer.width.saturating_sub(w) / 2),
         ResolvedAlign::Right => outer.x.saturating_add(outer.width.saturating_sub(w)),
     };
-    let y = if body.max_height.is_some() {
+    let y = if let Some(valign) = body.valign {
+        outer
+            .y
+            .saturating_add(bashmenu_core::valign_offset(valign, outer.height, h))
+    } else if body.max_height.is_some() {
         outer.y.saturating_add(outer.height.saturating_sub(h) / 2)
     } else {
         outer.y
