@@ -1598,6 +1598,7 @@ pub fn render_leader_hint_bar(buf: &mut Buffer, dispatcher: &ShortcutDispatcher)
 
 /// Returns the raw terminal byte sequences that represent `leader_spec`
 /// (covering both legacy VT/xterm encodings and Kitty/Ghostty CSI-u encodings).
+#[cfg_attr(not(unix), allow(dead_code))]
 fn leader_sequences_for_spec(leader_spec: &str) -> Vec<Vec<u8>> {
     let norm = normalize_key_spec(leader_spec);
     if norm.is_empty() {
@@ -1651,6 +1652,7 @@ fn leader_sequences_for_spec(leader_spec: &str) -> Vec<Vec<u8>> {
 /// Decodes a single follow-up chord key sequence (while leader-pending) into a
 /// [`KeyEvent`], returning `(event, bytes_consumed)` or `None` if more bytes
 /// are needed for an incomplete CSI/UTF-8 sequence.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn decode_pending_chord_key(bytes: &[u8]) -> Option<(KeyEvent, usize)> {
     let &first = bytes.first()?;
     if first == 0x1b {
@@ -1787,6 +1789,7 @@ fn decode_pending_chord_key(bytes: &[u8]) -> Option<(KeyEvent, usize)> {
 
 /// Output actions produced by [`RawLeaderScanner::feed`] for the desktop/SSH
 /// PTY shortcut proxy.
+#[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Debug, Default)]
 struct RawScanOutcome {
     /// Raw bytes to forward verbatim to the child PTY.
@@ -1802,6 +1805,7 @@ struct RawScanOutcome {
 /// Streams all non-leader input byte-for-byte to the child PTY without decoding
 /// or altering mouse sequences, bracketed paste, or terminal query replies,
 /// while intercepting the configured `leader_key` (both legacy VT and CSI-u).
+#[cfg_attr(not(unix), allow(dead_code))]
 struct RawLeaderScanner {
     leader: LeaderKeyInterceptor,
     leader_seqs: Vec<Vec<u8>>,
@@ -1809,6 +1813,7 @@ struct RawLeaderScanner {
     last_leader_bytes: Vec<u8>,
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 impl RawLeaderScanner {
     fn new(config: ShortcutsConfig) -> Self {
         let leader_seqs = leader_sequences_for_spec(&config.leader_key);
@@ -1959,6 +1964,7 @@ impl RawLeaderScanner {
 /// `vt100::Callbacks` implementation that tracks normal-screen lines discarded
 /// past `scrollback_capacity` so inline Kitty image scroll offsets remain exact
 /// even after thousands of lines of shell output.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Debug, Default)]
 struct KittyVtCallbacks {
     discarded_normal_scrolls: usize,
