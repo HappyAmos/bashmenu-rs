@@ -197,6 +197,7 @@ pub fn fetch_and_display_web_cheatsheet(query: Option<&str>, force_tty: bool) {
         let poll_step = style.tick_interval().min(Duration::from_millis(50));
         let mut guard: Option<CheatSpinnerGuard> = None;
         let mut last_line = String::new();
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut interrupted_sig: i32 = 0;
         let res = loop {
             #[cfg(unix)]
