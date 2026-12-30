@@ -23,6 +23,7 @@ pub mod menu_merge;
 pub mod notebook;
 pub mod plugin;
 pub mod shortcuts;
+pub mod spinner;
 pub mod syntax;
 pub mod theme;
 
@@ -42,9 +43,10 @@ pub use glyph::{
     resolve_script_path, run_glyphs_search, CP437_TABLE,
 };
 pub use html::{
-    decode_html_entities, extract_html_align, extract_html_dir, extract_html_id, html_attr,
-    is_void_html_tag, parse_align_value, resolve_align, slugify_heading, tokenize_html, Align,
-    HtmlToken, ResolvedAlign, TextDir,
+    decode_html_entities, extract_html_align, extract_html_dir, extract_html_id,
+    extract_html_valign, html_attr, is_void_html_tag, parse_align_value, parse_valign_value,
+    resolve_align, slugify_heading, tokenize_html, valign_offset, Align, HtmlToken, ResolvedAlign,
+    TextDir, VAlign,
 };
 pub use i18n::{
     active_locale_dir, current_locale, discover_locales, extract_locale_from_args,
@@ -106,6 +108,7 @@ pub use shortcuts::{
     resolve_builtin_description, resolve_shortcuts_path, save_shortcuts, validate_key_spec,
     ShortcutEntry, ShortcutsConfig, BUILTIN_ACTIONS, SHORTCUTS_HEADER,
 };
+pub use spinner::{register_unicode_detector, spinner_unicode_enabled, Spinner, SpinnerStyle};
 pub use syntax::{
     classify_scope_stack, detect_syntax, global_syntax_set, highlight_text_lines,
     DocumentHighlighter, SyntaxSpan, SyntaxToken, MAX_HIGHLIGHT_LINES, MAX_HIGHLIGHT_LINE_BYTES,

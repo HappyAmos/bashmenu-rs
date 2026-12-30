@@ -1,10 +1,12 @@
 //! Cheatsheet rendering via `bmpager` or terminal stdout fallback.
 
-use bashmenu_core::t;
+use bashmenu_core::{t, Spinner, SpinnerStyle};
 use std::fs;
-use std::io::{stdout, IsTerminal, Write};
+use std::io::{stderr, stdout, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
 /// Locates `bmpager` binary in executable directory, user bin, or PATH.
 pub fn find_bmpager() -> Option<PathBuf> {
@@ -94,12 +96,60 @@ pub fn build_cheat_sh_url(query: Option<&str>) -> String {
 const WEB_CONNECT_TIMEOUT_SECS: &str = "5";
 const WEB_MAX_TIME_SECS: &str = "15";
 
+/// Resolves the configured [`SpinnerStyle`] from user settings and active theme,
+/// falling back to [`SpinnerStyle::Braille`].
+fn resolve_cheat_spinner_style() -> SpinnerStyle {
+    let cfg_path = bashmenu_core::resolve_app_path("bashmenu.yml");
+    let cfg = bashmenu_core::load_config(&cfg_path).ok();
+    let theme_style = cfg.as_ref().and_then(|c| {
+        let themes_path = bashmenu_core::resolve_app_path("bashmenu.themes");
+        let themes = bashmenu_core::load_themes(&themes_path).ok()?;
+        themes
+            .get(&c.theme)
+            .and_then(|th| th.spinner_style.as_deref())
+            .and_then(SpinnerStyle::parse)
+    });
+    theme_style
+        .or_else(|| {
+            cfg.as_ref()
+                .and_then(|c| c.settings.spinner_style.as_deref())
+                .and_then(SpinnerStyle::parse)
+        })
+        .unwrap_or_default()
+}
+
+/// RAII guard that hides the terminal cursor while a stderr spinner is active
+/// and clears the spinner line + restores the cursor on drop.
+struct CheatSpinnerGuard {
+    active: bool,
+}
+
+impl CheatSpinnerGuard {
+    fn enter() -> Self {
+        let _ = write!(stderr(), "\x1b[?25l");
+        let _ = stderr().flush();
+        Self { active: true }
+    }
+}
+
+impl Drop for CheatSpinnerGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = write!(stderr(), "\r\x1b[2K\x1b[?25h");
+            let _ = stderr().flush();
+        }
+    }
+}
+
 /// Fetches a cheatsheet from `https://cheat.sh` via `curl` and displays it
 /// through `bmpager` (when attached to a TTY and `force_tty` is `false`) or
 /// writes directly to stdout.
 pub fn fetch_and_display_web_cheatsheet(query: Option<&str>, force_tty: bool) {
     let url = build_cheat_sh_url(query);
-    let output = match Command::new("curl")
+    #[cfg(unix)]
+    let sig_guard = bashmenu_core::spinner::SpinnerSignalGuard::install();
+
+    let mut child = match Command::new("curl")
         .args([
             "-fsSL",
             "--connect-timeout",
@@ -108,9 +158,11 @@ pub fn fetch_and_display_web_cheatsheet(query: Option<&str>, force_tty: bool) {
             WEB_MAX_TIME_SECS,
             &url,
         ])
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
     {
-        Ok(out) => out,
+        Ok(child) => child,
         Err(err) => {
             let err_str = err.to_string();
             eprintln!("{}", t!("cheat.curl_not_found", err => &err_str));
@@ -118,9 +170,94 @@ pub fn fetch_and_display_web_cheatsheet(query: Option<&str>, force_tty: bool) {
         }
     };
 
-    if !output.status.success() {
-        let code = output.status.code().unwrap_or(1).to_string();
-        let err_str = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    // Drain stdout and stderr in background threads so curl never blocks on full pipes.
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_handle = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_handle = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let show_spinner = stderr().is_terminal();
+    let wait_result: std::io::Result<std::process::ExitStatus> = if show_spinner {
+        let style = resolve_cheat_spinner_style();
+        let safe_label =
+            bashmenu_core::spinner::sanitize_spinner_label(&format!("Fetching {url}..."));
+        let spinner = Spinner::new(style, safe_label);
+        let poll_step = style.tick_interval().min(Duration::from_millis(50));
+        let mut guard: Option<CheatSpinnerGuard> = None;
+        let mut last_line = String::new();
+        let mut interrupted_sig: i32 = 0;
+        let res = loop {
+            #[cfg(unix)]
+            {
+                let sig = sig_guard.received_signal();
+                if sig != 0 {
+                    bashmenu_core::spinner::SpinnerSignalGuard::terminate_child(&mut child, sig);
+                    interrupted_sig = sig;
+                    break child.wait();
+                }
+            }
+            match child.try_wait() {
+                Ok(Some(st)) => break Ok(st),
+                Ok(None) => {
+                    if guard.is_none() {
+                        guard = Some(CheatSpinnerGuard::enter());
+                    }
+                    let line = spinner.render_plain();
+                    if line != last_line {
+                        let _ = write!(stderr(), "\r\x1b[2K{line}");
+                        let _ = stderr().flush();
+                        last_line = line;
+                    }
+                    thread::sleep(poll_step);
+                }
+                Err(e) => break Err(e),
+            }
+        };
+        drop(guard);
+        if interrupted_sig != 0 {
+            let _ = stdout_handle.join();
+            let _ = stderr_handle.join();
+            #[cfg(unix)]
+            drop(sig_guard);
+            exit(128 + interrupted_sig);
+        }
+        res
+    } else {
+        child.wait()
+    };
+
+    #[cfg(unix)]
+    drop(sig_guard);
+
+    let status = match wait_result {
+        Ok(st) => st,
+        Err(err) => {
+            let _ = stdout_handle.join();
+            let _ = stderr_handle.join();
+            let err_str = err.to_string();
+            eprintln!("{}", t!("cheat.curl_not_found", err => &err_str));
+            exit(1);
+        }
+    };
+
+    let stdout_bytes = stdout_handle.join().unwrap_or_default();
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+
+    if !status.success() {
+        let code = status.code().unwrap_or(1).to_string();
+        let err_str = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
         eprintln!(
             "{}",
             t!("cheat.web_fetch_failed", url => &url, code => &code, err => &err_str)
@@ -136,7 +273,7 @@ pub fn fetch_and_display_web_cheatsheet(query: Option<&str>, force_tty: bool) {
 
             if let Ok(mut child) = cmd.spawn() {
                 if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(&output.stdout);
+                    let _ = stdin.write_all(&stdout_bytes);
                 }
                 if let Ok(status) = child.wait() {
                     if !status.success() {
@@ -149,7 +286,7 @@ pub fn fetch_and_display_web_cheatsheet(query: Option<&str>, force_tty: bool) {
         }
     }
 
-    let _ = stdout().write_all(&output.stdout);
+    let _ = stdout().write_all(&stdout_bytes);
 }
 
 #[cfg(test)]

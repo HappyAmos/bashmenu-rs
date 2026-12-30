@@ -17,6 +17,7 @@ pub mod marquee;
 pub mod menu_view;
 pub mod modals;
 pub mod shortcuts_overlay;
+pub mod spinner;
 pub mod style;
 pub mod terminal;
 pub mod text_input;
@@ -129,6 +130,7 @@ pub use modals::{
     MODE_OPTIONS, MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
 };
 pub use shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
+pub use spinner::{Spinner, SpinnerStyle};
 pub use style::{
     ansi_index_to_color, ansi_name_to_color, color_to_ansi_bg_param, color_to_ansi_fg_param,
     downsample_color_to_16, downsample_color_to_8, downsample_color_to_tier,

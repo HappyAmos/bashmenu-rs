@@ -318,6 +318,12 @@ pub struct CellDef {
     pub max_width: Option<SizeSpec>,
     /// Logical or physical horizontal text alignment.
     pub align: Align,
+    /// Whether `align` was explicitly specified on this cell (or its direct
+    /// `<object>` / `<tr>` / `<tbody>` container), distinguishing an explicit
+    /// `align="left"`/`"start"` from an omitted attribute.
+    pub align_explicit: bool,
+    /// Optional vertical alignment within this cell (`valign="top|middle|bottom"`).
+    pub valign: Option<bashmenu_core::VAlign>,
     /// Overflow behavior when content exceeds solved width.
     pub overflow: OverflowMode,
     /// High-priority cells reserve width before lower-priority flex siblings
@@ -384,6 +390,10 @@ pub struct RowTemplate {
     pub tint_id: Option<String>,
     /// Optional inner padding (`padding="top right bottom left"`).
     pub padding: Padding,
+    /// Optional row-level horizontal alignment (`align="left|center|right|start|end"`).
+    pub align: Option<Align>,
+    /// Optional row-level vertical alignment (`valign="top|middle|bottom"`).
+    pub valign: Option<bashmenu_core::VAlign>,
     /// Ordered cell definitions (in logical LTR order; mirrored in RTL).
     pub cells: Vec<CellDef>,
 }
@@ -431,6 +441,8 @@ pub struct SectionDef {
     pub padding: Padding,
     /// Optional section-level horizontal alignment (`align="left|center|right|start|end"`).
     pub align: Option<Align>,
+    /// Optional section-level vertical alignment (`valign="top|middle|bottom"`).
+    pub valign: Option<bashmenu_core::VAlign>,
     /// Conditional visibility predicate (`data-if="has_plugins"`).
     pub data_if: Option<String>,
     /// Optional section-level theme color token.
@@ -539,6 +551,8 @@ pub struct BodyDef {
     pub max_height: Option<u16>,
     /// Horizontal placement when `max-width` is smaller than terminal width.
     pub align: Align,
+    /// Optional vertical placement when `max-height` is smaller than terminal height.
+    pub valign: Option<bashmenu_core::VAlign>,
     /// Optional title override (`title="{menu.title}"`).
     pub title: Option<String>,
     /// Optional background tint strength percentage (`0..=100`, from `tint="..."` or `tint-opacity="..."`).
@@ -1094,6 +1108,11 @@ impl LayoutTemplate {
                 .any(SectionDef::contains_clock_object)
     }
 
+    /// Returns `true` if this layout declares at least one `<object type="spinner" />`.
+    pub fn has_spinner_object(&self) -> bool {
+        self.has_slot("spinner")
+    }
+
     /// Returns the ordered list of menu item slots declared in `<tbody id="menu">`
     /// (`indicator`, `icon`, `shortcut`, `label`, `tag`) in exact HTML document order.
     ///
@@ -1259,7 +1278,7 @@ impl LayoutTemplate {
                     .as_deref()
                     .or(sec.token.as_deref())
                     .or(Some("accent"));
-                let align = if cell.align != Align::Start {
+                let align = if cell.align_explicit {
                     cell.align
                 } else {
                     sec.align.unwrap_or(cell.align)

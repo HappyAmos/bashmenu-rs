@@ -385,6 +385,27 @@ impl TimeWidget {
 
     /// Renders the interactive time spinner centered within `area`.
     pub fn render(&self, area: Rect, buf: &mut Buffer, styles: &ResolvedThemeStyles) {
+        self.render_aligned(
+            area,
+            buf,
+            styles,
+            bashmenu_core::Align::Center,
+            bashmenu_core::VAlign::Middle,
+            bashmenu_core::TextDir::Ltr,
+        );
+    }
+
+    /// Renders the interactive time spinner within `area` honoring explicit
+    /// horizontal (`align`) and vertical (`valign`) placement.
+    pub fn render_aligned(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        styles: &ResolvedThemeStyles,
+        align: bashmenu_core::Align,
+        valign: bashmenu_core::VAlign,
+        dir: bashmenu_core::TextDir,
+    ) {
         let mut cache = self.hit_cache.borrow_mut();
         cache.last_area = area;
         cache.field_hits.clear();
@@ -393,6 +414,7 @@ impl TimeWidget {
             return;
         }
 
+        let resolved_h = bashmenu_core::resolve_align(align, dir);
         let fields = self.visible_fields();
         let (h12, is_pm) = self.value.to_12h();
 
@@ -407,8 +429,13 @@ impl TimeWidget {
         // Compact clipped fallback when the slot is too narrow/short for full spinner columns
         if area.width < total_w || area.height < 3 {
             let fallback: String = self.formatted().chars().take(area.width as usize).collect();
-            let fx = area.x + area.width.saturating_sub(fallback.chars().count() as u16) / 2;
-            let fy = area.y + area.height / 2;
+            let fw = fallback.chars().count() as u16;
+            let fx = match resolved_h {
+                bashmenu_core::ResolvedAlign::Left => area.x,
+                bashmenu_core::ResolvedAlign::Center => area.x + area.width.saturating_sub(fw) / 2,
+                bashmenu_core::ResolvedAlign::Right => area.x + area.width.saturating_sub(fw),
+            };
+            let fy = area.y + bashmenu_core::valign_offset(valign, area.height, 1);
             let st = if self.focused {
                 styles.highlight.add_modifier(Modifier::BOLD)
             } else {
@@ -418,10 +445,14 @@ impl TimeWidget {
             return;
         }
 
-        let start_x = area.x + area.width.saturating_sub(total_w) / 2;
+        let start_x = match resolved_h {
+            bashmenu_core::ResolvedAlign::Left => area.x,
+            bashmenu_core::ResolvedAlign::Center => area.x + area.width.saturating_sub(total_w) / 2,
+            bashmenu_core::ResolvedAlign::Right => area.x + area.width.saturating_sub(total_w),
+        };
         let show_labels = area.height >= 5;
         let block_h: u16 = if show_labels { 5 } else { 3 };
-        let start_y = area.y + area.height.saturating_sub(block_h) / 2;
+        let start_y = area.y + bashmenu_core::valign_offset(valign, area.height, block_h);
 
         let label_y = start_y;
         let up_y = if show_labels { start_y + 1 } else { start_y };
@@ -491,7 +522,12 @@ impl TimeWidget {
                 (false, false) => "[12h] f:24h s:sec",
             };
             let clipped: String = mode_str.chars().take(area.width as usize).collect();
-            let mx = area.x + area.width.saturating_sub(clipped.chars().count() as u16) / 2;
+            let cw = clipped.chars().count() as u16;
+            let mx = match resolved_h {
+                bashmenu_core::ResolvedAlign::Left => area.x,
+                bashmenu_core::ResolvedAlign::Center => area.x + area.width.saturating_sub(cw) / 2,
+                bashmenu_core::ResolvedAlign::Right => area.x + area.width.saturating_sub(cw),
+            };
             buf.set_string(mx, mode_y, &clipped, styles.help_text);
         }
     }

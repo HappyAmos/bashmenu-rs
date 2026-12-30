@@ -120,6 +120,12 @@ stays blank for non-color tokens or category headings.
   backgrounds non-destructively:
   - `Background Type`: Cycles `Solid`, `Image`, and `Gradient` without erasing
     saved image paths or gradient colors.
+  - `Background Renderer`: Shown when `Background Type` is `Image` or
+    `Gradient` (hidden on `Solid`), right below `Background Type`. Toggles
+    between `Full Pixel` (default, omits `renderer` in YAML) and `ANSI`
+    (`renderer: ansi`) via `Enter`, `Space`, click, `+`/`=`, or `-`/`_`.
+    Press `Delete` or `Backspace` to reset only `renderer` back to
+    `Full Pixel` without removing the wallpaper or gradient.
   - `Text-Mode Fallback`: Controls `fallback_image` when `Background Type` is
     `Image` on non-Kitty/non-`/dev/fb0` terminals (same image, `none`,
     `gradient`, or a custom file path).
@@ -131,7 +137,8 @@ stays blank for non-color tokens or category headings.
     (ordered), and `scanlines`.
   - **Wallpaper Config Modal (`modal-background.html`):** Includes a
     `Text-Mode Fallback` cycler, `Fallback Image` text input, and `[Browse]`
-    button (`bg-fallback-mode` and `bg-fallback-image` slots).
+    button (`bg-fallback-mode` and `bg-fallback-image` slots), and preserves
+    any configured `background.renderer` value when saving.
 - **Display & Border Toggles (`Theme:` category):** Toggle
   `Display Indicator`, `Display Icon`, `Display Shortcut`,
   `Display Divider`, and `Tint Borders` (`tint_borders`) between `true` and

@@ -1914,8 +1914,13 @@ impl FramebufferDevice {
         true
     }
 
-    /// Drops all cached base and tinted wallpaper buffers.
+    /// Drops all cached base and tinted wallpaper buffers and forces a full
+    /// repaint when a wallpaper was previously active so stale pixel wallpaper
+    /// bands cannot linger after switching to `renderer: ansi` or `Solid`.
     fn clear_wallpaper_cache(&mut self) {
+        if self.wallpaper_fb.is_some() || self.wallpaper_tinted_fb.is_some() {
+            self.prev_buffer = None;
+        }
         self.wallpaper_fb = None;
         self.wallpaper_tinted_fb = None;
         self.wallpaper_key = None;

@@ -51,6 +51,7 @@ bashmenu-rs/
   `"instant"`, `"none"`), `settings.modal_animation` (`"zoom"`, `"explode"`,
   `"crt"`, `"drop"`, `"vortex"`, `"glitch"`, `"none"`), `settings.framebuffer`
   (`"auto"`, `"image"`, `"true"`, `"false"`), `settings.framebuffer_font`,
+  `settings.spinner_style` (default `"braille"`),
   `settings.marquee_speed`, `settings.help_gutter_delay`, `settings.locale`,
   `settings.max_menu_depth`, `settings.display_*` (`ThemeBoolSetting`),
   `settings.*_layout` overrides (including `settings.mouse_layout`,
@@ -66,13 +67,20 @@ bashmenu-rs/
     and `FULL_VERSION` (`"<version> | <Channel>: <sha>"`), used by `-V` /
     `--version` across all 9 workspace binaries.
 - **`menu.rs`**: Custom Serde deserializer mapping list-of-maps menu schemas into strongly-typed `MenuItem` vectors while retaining label-as-key YAML syntax. Supports nested submenus, linked external `.mnu` menus (`type: menu`), built-in action macros (`type: builtin`), commands, scripts, file editors, notebooks, toast popups, confirmation dialogs, and all four `ExecutionMode` variants (`Console`, `KittyConsole`, `Streaming`, `Interactive`). Provides `MenuItem::transition_enabled()` to allow individual items to opt out via `transition: false`.
-- **`theme.rs`**: Multi-tier theme models supporting 256 colors, TrueColor RGB hex, 16-color and 8-color ANSI fallbacks, layout overrides (`*_layout`), `display_*` defaults, marquee/divider/toast configuration (`MarqueeConfig`, `DividerConfig`, `ToastConfig`), CP437 ASCII translations, `WallpaperConfig` (`mode`: `"halfblock"` / `"quarterblock"`), and custom box-drawing borders (`WindowBorders`).
+- **`theme.rs`**: Multi-tier theme models supporting 256 colors, TrueColor RGB hex, 16-color and 8-color ANSI fallbacks, layout overrides (`*_layout`), `display_*` defaults, optional `spinner_style` override, marquee/divider/toast configuration (`MarqueeConfig`, `DividerConfig`, `ToastConfig`), CP437 ASCII translations, `WallpaperConfig` (`mode`: `"halfblock"` / `"quarterblock"`), and custom box-drawing borders (`WindowBorders`).
 - **`shortcuts.rs`**: Parses and serializes `shortcuts.yml` (`ShortcutsConfig`,
   `ShortcutEntry`). Defines `BUILTIN_ACTIONS` (20 macros including
   `{mouse_settings}`, `{calculator}`, and `{clock}`), enforces key normalization
   (`normalize_key_spec`), chord validation, and header comment preservation
   (`SHORTCUTS_HEADER`).
 - **`notebook.rs`**: Parses YAML notebooks (`Notebook`, `NotebookNote`) with markdown formatting, multi-line notes, and CRUD state management. Handles swap files (`.<stem>.note.<slug>.swp`) and non-conflicting 3-way line merges (`merge_note_content`) with conflict markers.
+- **`spinner.rs`**: Houses `SpinnerStyle` (9 monochrome styles: `braille`,
+  `dots`, `arc`, `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`),
+  stateful `Spinner`, `sanitize_spinner_label()`, and POSIX
+  `SpinnerSignalGuard` (`SIGINT`, `SIGTERM`, `SIGHUP`) so headless tools like
+  `cheat` stay lean without pulling in `ratatui`. Uses a shared monotonic
+  epoch, automatic `ascii` fallback on bare Linux TTYs (`TERM=linux`), and
+  `register_unicode_detector()` for runtime TTF capability wiring.
 
 ### 3.2 Macro & Glyph Interpolation Engine (`bashmenu-core`)
 - **6-Tier Recursive Evaluation**:
@@ -143,6 +151,15 @@ bashmenu-rs/
     `TERM=xterm-256color` and `COLORTERM=truecolor` so tools like `chafa`,
     `btop`, and `bat` emit 24-bit TrueColor even when running on a bare Linux
     TTY (`/dev/fb0`).
+- **Loading Spinner Integration (`spinner.rs`)**:
+  - Re-exports `Spinner` and `SpinnerStyle` from `bashmenu-core::spinner`
+    (`SpinnerSignalGuard` remains in `bashmenu-core::spinner`) and provides
+    `init_tui_spinner_unicode_detector()` to link Unicode detection with
+    `unicode_fonts_enabled()` (`/dev/fb0` TTF state). Powers automatic in-app
+    busy spinners (uncached plugin loading, status-gutter refresh prefix, IMH
+    `Running...`/`Refreshing...`), BBCode `[spinner]` tags (`bbcode.rs`),
+    inline HTML `<spinner>` (`markdown.rs`), and `<object type="spinner" />`
+    (`layout/`), ticking the event loop only while a spinner is active.
 - **Modal Text Clamping & Word Wrapping Invariant**:
   - Text inside popup modals MUST NEVER exceed visible window width. Prompts, error messages, and status lines are word-wrapped via `wrap_prompt_text()` or clamped to available inner columns.
 - **Wallpaper Compositor (`wallpaper.rs`)**:
@@ -258,8 +275,12 @@ bashmenu-rs/
   suspension (including `kitty_console` via `kitty_fb_console.rs`), config
   bundle `--export`/`--import`, standalone `--imarkdown`/`--imh`,
   `--calc`/`--calculator`, `--clock`, `--date-picker`, `--time-picker`,
-  `--datetime-picker` (with `--24h`, `--seconds`, `--monday-first`, rendering on
-  `/dev/tty` or `stderr` for clean stdout capture), `-i`/`--image`,
+  `--datetime-picker` (with `--24h`, `--seconds`, `--monday-first`,
+  `--adjacent-days`/`--no-adjacent-days`, rendering on `/dev/tty` or `stderr`
+  for clean stdout capture), standalone `--spinner <LABEL>` (`--style`,
+  `--success`, `--fail`, `-- <CMD...>`, `stderr`-only TTY playback with
+  inherited child `stderr` and exact exit-code / `128 + sig` preservation),
+  `-i`/`--image`,
   `-l`/`--locale`,
   `--no-config`, `-N`/`--no-save`, and in-place `--update`
   (`--weekly`/`--stable`, `--nightly`, `--testing`, `--update-version`,
@@ -292,6 +313,10 @@ bashmenu-rs/
 - **`cheat`**: CLI Markdown cheatsheet lookup and search tool (`-l`, `-s`,
   `-d`, `-w`/`--web` via `https://cheat.sh`, `-t`/`--tty`, `-T`/`--ttyf`,
   `-N`/`--no-save`) that renders local sheets through `bmpager --markdown`.
+  Web fetches display a TTY-only animated `stderr` spinner via
+  `bashmenu-core::spinner` (respecting `theme.spinner_style` >
+  `settings.spinner_style` > `braille` with `SpinnerSignalGuard` cursor
+  restoration) without depending on `ratatui`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
   `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,
   locale tables (`-l`), all 22 app and modal HTML layouts (`-H`), and `[IMH]`

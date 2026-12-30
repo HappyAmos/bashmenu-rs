@@ -142,7 +142,8 @@ network or CDN errors), verifies the SHA-256 checksum, and runs
 testing pre-release), `--version vX.Y.Z`, `--binaries-only`
 (skip user config initialization/prompts), `--merge`, `--update-scripts`,
 `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
-`--update-fonts`, `--overwrite`, or `-y` via `sh -s -- ...`:
+`--update-fonts`, `--overwrite`, or `-y` (skips interactive prompts such as
+`--overwrite` and staged update review) via `sh -s -- ...`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -223,7 +224,10 @@ How `bm --update` detects your install source:
   `--weekly`/`--stable` fetches from `main`). Note that `scripts/`,
   `layouts/`, `plugins/`, `templates/`, `imh/`, and `fonts/` always sync
   non-destructively via `.upstream-hashes` and `.updates/` staging even during
-  `--binaries-only`.
+  `--binaries-only`. In interactive terminals (unless `-y` / `--yes` is
+  passed), `install.sh` prompts per staged file (`[y/N/d]`, default `N`)
+  before printing the final summary banner; piped runs such as `curl ... | sh`
+  leave `.updates/` staged for manual review or `--update-*` flags.
 
 ### Build from Source
 
@@ -266,6 +270,20 @@ print a manual install command without prompting; note that `get.sh` does not
 currently forward `--no-deps`). Pass `./install.sh --nothin` (alias
 `--no-lto`) to disable thin LTO for faster local release builds.
 
+Before printing the final `BashMenu-RS Successfully Installed!` banner
+(including with `--binaries-only` or `bm --update --force-binary`),
+`install.sh` checks `~/.config/bashmenu/<dir>/.updates/` across `scripts`,
+`templates`, `layouts`, `plugins`, `imh`, and `fonts`. If any staged upstream
+files exist in an interactive terminal without `-y` / `--yes`, it prompts
+per file with `[y/N/d]` (default **No**): press `d` to view `diff -u`
+(binary files are skipped automatically so text files such as `OFL.txt`
+still diff), `y` to back up modified or untracked files (and readable
+symlink targets) to `.bak`, install the update (preserving `+x` on `*.sh`),
+update `.upstream-hashes`, clean up empty `.updates/` folders, and refresh
+`fc-cache` on Linux/BSD when a font changes, or `n` / Enter to keep your
+current copy and leave the staged file in `.updates/`. Non-interactive runs
+and `-y` / `--yes` skip the prompt automatically.
+
 ### Uninstalling
 
 From a cloned repository, run:
@@ -307,11 +325,31 @@ bm --clock
 selected_date=$(bm --date-picker --monday-first)
 selected_time=$(bm --time-picker --24h --seconds)
 selected_dt=$(bm --datetime-picker)
+
+# wrap any command with an animated loading spinner on stderr:
+bm --spinner "Installing..." --style arc --success "Done" --fail "Failed" \
+  -- sleep 2
 ```
 
+The standalone loading spinner (`bm --spinner`) wraps any shell command with
+one of 9 monochrome styles (`braille` default, `dots`, `arc`, `quarter`,
+`bounce`, `blocks`, `clock`, `moon`, or `ascii`; non-ASCII styles fall back
+to `ascii` on bare Linux TTYs without `/dev/fb0` TTF). Style precedence is
+`--style` > `theme.spinner_style` > `settings.spinner_style` > `braille`
+(validated by `ymlcheck -c` and `ymlcheck -t`). It animates on `stderr` only
+when `stderr` is a TTY (silent when piped), inherits child `stderr` so prompts
+like `sudo` still work, and preserves exact exit codes (`127`, `126`, `2`, or
+`128 + sig` on Unix `SIGINT`/`SIGTERM`/`SIGHUP`). The same `spinner_style`
+powers automatic in-app busy spinners (uncached plugin loading, status-gutter
+refresh prefixes, IMH `Running...`/`Refreshing...` titles, and `cheat --web`
+fetches), inline `[spinner]`/`<spinner>` tags, and `<object type="spinner" />`
+layout widgets with 0% idle CPU when inactive.
+
 The built-in date/time pickers (`--date-picker`, `--time-picker`,
-`--datetime-picker`, plus `--24h`, `--seconds`, and `--monday-first`) default
-to 12-hour AM/PM (`hh:mm AM/PM`), Sunday-first weeks, and no seconds. They draw
+`--datetime-picker`, plus `--24h`, `--seconds`, `--monday-first`,
+`--adjacent-days`, and `--no-adjacent-days`) default to 12-hour AM/PM
+(`hh:mm AM/PM`), Sunday-first weeks, no seconds, and dimmed adjacent-month
+dates (toggle live with `o`; click to jump). They draw
 the TUI on `/dev/tty` (falling back to `stderr`) so command substitution
 captures clean stdout with no ANSI escape codes, and exit `1` on cancel. Use
 `{date_picker}`, `{time_picker}`, or `{datetime_picker}` in `.mnu` items.
@@ -396,7 +434,9 @@ the TUI text layer:
   background, and wallpaper config, automatically re-synced after terminal
   resize or maximize, and cleared automatically on suspend or exit.
 - **Opt-out:** Set `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to fall back to
-  Unicode half-block or quarter-block rendering.
+  Unicode half-block or quarter-block rendering globally, or set
+  `renderer: ansi` in `background` (`bashmenu.themes` or `bashmenu.yml`) to
+  lock a theme to ANSI block rendering on full-pixel-capable terminals.
 
 ### Inline Images in `bmpager` (Kitty Graphics Protocol)
 
@@ -663,7 +703,8 @@ Cheat is basically a wrapper for `bmpager`. It's a command-line tool for
 searching your cheatsheets directory by filename or by YAML frontmatter tag, or
 querying the online `https://cheat.sh` web service via `curl` with `-w` /
 `--web` (e.g., `cheat --web curl`, or `cheat --web` for the standard
-`https://cheat.sh` document).
+`https://cheat.sh` document), showing an animated `stderr` spinner on TTYs
+(respecting `spinner_style`, with clean `Ctrl+C` cursor restoration).
 
 ---
 

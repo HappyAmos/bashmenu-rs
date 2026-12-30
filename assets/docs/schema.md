@@ -45,7 +45,7 @@ as HTML5 `data-*` attributes on their root `<div>` (overridable via
 reading `user.*` keys from `bashmenu.yml`. Global user settings `user.units`
 (`vitals`, `weather`, `gpu`) and `user.postal_code` (`weather`) remain in
 `bashmenu.yml`. See
-[plugins-and-scripts.md](plugins-and-scripts.md#plugin-variables).
+[widgets.md](widgets.md#plugin-variables).
 
 ### `settings` Keys
 
@@ -98,6 +98,7 @@ reading `user.*` keys from `bashmenu.yml`. Global user settings `user.units`
 | `modal_animation` | string | `"zoom"` | `"zoom"`, `"explode"`, `"crt"`, `"drop"`, `"vortex"`, `"glitch"`, `"none"`. |
 | `modal_animation_speed` | string | — | `"fast"`, `"normal"`, `"slow"` (aliases `"quick"`, `"medium"`, `"default"`), or ms. |
 | `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or ms (clamped `50..2000` at runtime; `ymlcheck` accepts any `> 0`). |
+| `spinner_style` | string | `"braille"` | Monochrome loading spinner style (`"braille"`, `"dots"`, `"arc"`, `"quarter"`, `"bounce"`, `"blocks"`, `"clock"`, `"moon"`, `"ascii"`; non-ASCII styles fall back to `"ascii"` on bare Linux TTYs without `/dev/fb0` TTF). Validated by `ymlcheck -c`. |
 | `framebuffer` | string | — | `"auto"`, `"image"`, `"true"`, or `"false"`. |
 | `framebuffer_font` | string | `"auto"` | TrueType/OpenType font for `/dev/fb0` mode (`"auto"`, `"none"`, font filename, family substring such as `"JuliaMono"`, or `.ttf`/`.otf` path; also `BASHMENU_FB_FONT`). |
 | `tty_mouse_enabled` | bool | `true` | Enable Linux virtual console (true TTY) mouse support. |
@@ -155,7 +156,7 @@ plugins are now declared as self-contained folder bundles
 (`plugins/<name>/<name>.html` or `index.html`) embedded via
 `<object type="plugin" name="<name>" />` in menu layouts, with per-theme
 overrides under `widget-plugins` in `bashmenu.themes`. See
-[plugins-and-scripts.md](plugins-and-scripts.md#plugins).
+[widgets.md](widgets.md#plugin-objects).
 
 ```yaml
 version: "0.0.1"
@@ -290,6 +291,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `display_icons` | bool | Show menu item icons by default (`true` when omitted). |
 | `display_shortcuts` | bool | Show menu hotkeys by default (`true` when omitted). |
 | `display_dividers` | bool | Show user menu dividers (`{divider}` items in `#menu`) by default (`true` when omitted). |
+| `spinner_style` | string | Optional per-theme override for `settings.spinner_style` (`braille`, `dots`, `arc`, `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`). Validated by `ymlcheck -t`. |
 | `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`true` by default). |
 | `tints` | map | Per-ID HTML tint overrides (`<id>: { opacity, color, tint_borders }`). |
 | `widget-clocks` | map | Per-theme `<object type="clock" />` overrides keyed by clock ID (`<id>: { format, seconds, blink, font, date, align, color-token, timezone, label, show-timezone, label-pos }`). |
@@ -378,6 +380,7 @@ and the HTML fragment's `<div>` defaults at render and execution time.
 | `clustering` | uint | `0` | Horizontal delta threshold (`0..128`). |
 | `quantization` | uint | `1` | Color channel quantization (`>= 1`). |
 | `mode` | string | `"halfblock"` | `"halfblock"`, `"quarterblock"` (alias `"quadrant"`), or `"auto"`. |
+| `renderer` | string | `None` (full pixel) | `"pixel"`, `"ansi"`, or `"auto"` (case/whitespace-insensitive). Omitted/`"auto"`/`"pixel"` uses full-pixel rendering (Kitty Graphics Protocol or `/dev/fb0 -i`) when supported, falling back to ANSI block cells. `"ansi"` locks the wallpaper or gradient to ANSI character-cell rendering even on full-pixel-capable terminals (preserving dither/halftone/scanline aesthetics). Non-empty `settings.background.renderer` overrides theme `background.renderer`. |
 
 #### `gradient` (`GradientConfig`) Keys
 
@@ -627,6 +630,14 @@ notebook:
 | `<Note Title>.format` | string | `"markdown"` | Note format. |
 | `<Note Title>.icon` | string | — | Optional leading icon/glyph. |
 | `<Note Title>.content` | string | `""` | Multi-line note body. |
+| `<Note Title>.created` | string | — | Optional UTC ISO-8601 timestamp read by `notes-digest --sort created` (not yet written automatically by `notebook.rs`). |
+| `<Note Title>.modified` | string | — | Optional UTC ISO-8601 timestamp read by `notes-digest --sort modified` (not yet written automatically by `notebook.rs`). |
+
+Titles starting with `#` are pinned to the top by the `notes-digest` plugin
+(with `#` and following whitespace stripped for display; `#` elsewhere stays
+unpinned). Optional `created` and `modified` UTC ISO-8601 fields are read by
+`notes-digest` for `--sort created|modified` (`notebook.rs` does not yet write
+these fields automatically).
 
 ---
 
@@ -678,8 +689,8 @@ See the complete [HTML Layouts Reference (`layouts.md`)](layouts.md) for:
 - Required `data-slot`, `<object type="..." />`, and `src="..."` markers for
   all 22 layout types.
 - Valid HTML tags, attributes, nested `<td><table>...</table></td>` tables,
-  `<object type="clock" />` / `<object type="banner" />` big-font widgets, and
-  arbitrary extra HTML elements.
+  `<object type="clock" />`, `<object type="banner" />`, and
+  `<object type="spinner" />` widgets, and arbitrary extra HTML elements.
 - `<hr length="window" />` outer-wall T-junction rules and border-aware
   `height="auto"` sizing.
 - Validation with `ymlcheck -H <file.html>`.
@@ -714,7 +725,8 @@ semantic HTML layout tags, and executable `bashmenu-<lang>` script blocks.
 | `<input>` / `<textarea>` / `<button>` | `id`/`name`, `type`, `value`, `width`, `rows` | HTML equivalents of form control macros. |
 | `<fieldset>` / `<legend>` | `align`, `dir` | Bordered group box with optional title. |
 | `<row>` / `<col>` | `gap` (default `2`), `stack-below` (default `60`), `dir`, `width` (`auto`, `50%`, or fixed cols) | Responsive multi-column grid with auto-stacking. |
-| `<p>` / `<div>` / `<center>` | `align`, `dir` | Aligned or RTL/LTR text blocks. |
+| `<p>` / `<div>` / `<center>` | `align`, `dir` | Single- or multi-line aligned and RTL/LTR containers (nested `dir` preserves outer `align`; wraps text, button rows, and single-line controls). |
+| `<spinner>` | `style` | Inline animated monochrome spinner (`<spinner>`, `<spinner style="<style>" />`, `<spinner style="<style>">Label</spinner>`). |
 
 ### Reserved Script Blocks and UI-RPC
 

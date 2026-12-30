@@ -373,6 +373,10 @@ pub struct InteractiveMarkdownModal {
     /// Cached `(focus_target, start_vrow, end_vrow)` spans from the last render pass
     /// so `Tab` / `Shift+Tab` auto-scrolls the viewport to keep focused controls visible.
     last_focus_vrows: RefCell<Vec<(FormFocus, usize, usize)>>,
+    /// Optional active background task label shown with an animated spinner in the title bar.
+    busy_label: Option<String>,
+    /// Spinner animation style used when [`Self::busy_label`] is active.
+    spinner_style: crate::spinner::SpinnerStyle,
 }
 
 impl InteractiveMarkdownModal {
@@ -412,6 +416,8 @@ impl InteractiveMarkdownModal {
             last_button_rects: RefCell::new(Vec::new()),
             last_ok_rect: RefCell::new(None),
             last_focus_vrows: RefCell::new(Vec::new()),
+            busy_label: None,
+            spinner_style: crate::spinner::SpinnerStyle::Braille,
         };
         modal.load_current_page();
         modal
@@ -465,6 +471,74 @@ impl InteractiveMarkdownModal {
         self.error_banners.clear();
     }
 
+    /// Marks the modal as busy with an animated spinner and status label.
+    pub fn set_busy(&mut self, label: impl Into<String>, style: crate::spinner::SpinnerStyle) {
+        self.busy_label = Some(label.into());
+        self.spinner_style = style;
+    }
+
+    /// Updates the busy label/style only if they differ from the current state.
+    /// Returns `true` when changed and a redraw is needed.
+    pub fn set_busy_if_changed(
+        &mut self,
+        label: &str,
+        style: crate::spinner::SpinnerStyle,
+    ) -> bool {
+        if self.busy_label.as_deref() == Some(label) && self.spinner_style == style {
+            false
+        } else {
+            self.busy_label = Some(label.to_string());
+            self.spinner_style = style;
+            true
+        }
+    }
+
+    /// Clears the active busy spinner indicator.
+    pub fn clear_busy(&mut self) {
+        self.busy_label = None;
+    }
+
+    /// Returns `true` while an in-place action or background refresh spinner is active.
+    pub fn is_busy(&self) -> bool {
+        self.busy_label.is_some()
+    }
+
+    /// Returns the configured spinner style for this modal.
+    pub fn spinner_style(&self) -> crate::spinner::SpinnerStyle {
+        self.spinner_style
+    }
+
+    /// Returns `true` if the current page contains any inline `[spinner...]` or `<spinner...>` markup.
+    pub fn has_inline_spinner(&self) -> bool {
+        fn blocks_have_spinner(blocks: &[MarkdownFormBlock]) -> bool {
+            for b in blocks {
+                match b {
+                    MarkdownFormBlock::Text(t) | MarkdownFormBlock::AlignedText { text: t, .. }
+                        if crate::bbcode::contains_spinner_markup(t) =>
+                    {
+                        return true;
+                    }
+                    MarkdownFormBlock::AlignedGroup { children, .. }
+                    | MarkdownFormBlock::Fieldset { children, .. }
+                        if blocks_have_spinner(children) =>
+                    {
+                        return true;
+                    }
+                    MarkdownFormBlock::Row { cols, .. }
+                        if cols.iter().any(|c| blocks_have_spinner(&c.children)) =>
+                    {
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            false
+        }
+        self.pages
+            .get(self.current_page)
+            .is_some_and(|blocks| blocks_have_spinner(blocks))
+    }
+
     /// Collects and marks as executed all unexecuted `{run:...}` directives on
     /// the current page in document order as `(block_id, optional_raw_args)`.
     pub fn take_pending_runs(&mut self) -> Vec<(String, Option<String>)> {
@@ -483,7 +557,8 @@ impl InteractiveMarkdownModal {
                         }
                         *run_idx += 1;
                     }
-                    MarkdownFormBlock::Fieldset { children, .. } => {
+                    MarkdownFormBlock::AlignedGroup { children, .. }
+                    | MarkdownFormBlock::Fieldset { children, .. } => {
                         collect_runs(children, page_idx, run_idx, executed, pending);
                     }
                     MarkdownFormBlock::Row { cols, .. } => {
@@ -521,7 +596,8 @@ impl InteractiveMarkdownModal {
                     MarkdownFormBlock::Run { id, args } => {
                         return Some((id.clone(), args.clone()));
                     }
-                    MarkdownFormBlock::Fieldset { children, .. } => {
+                    MarkdownFormBlock::AlignedGroup { children, .. }
+                    | MarkdownFormBlock::Fieldset { children, .. } => {
                         if let Some(found) = find_first_run(children) {
                             return Some(found);
                         }
@@ -618,7 +694,8 @@ impl InteractiveMarkdownModal {
                     MarkdownFormBlock::Buttons(btns) => {
                         buttons.extend(btns.iter().cloned());
                     }
-                    MarkdownFormBlock::Fieldset { children, .. } => {
+                    MarkdownFormBlock::AlignedGroup { children, .. }
+                    | MarkdownFormBlock::Fieldset { children, .. } => {
                         load_blocks(
                             children,
                             committed_vars,
@@ -927,7 +1004,8 @@ impl InteractiveMarkdownModal {
                             *btn_i += 1;
                         }
                     }
-                    MarkdownFormBlock::Fieldset { children, .. } => {
+                    MarkdownFormBlock::AlignedGroup { children, .. }
+                    | MarkdownFormBlock::Fieldset { children, .. } => {
                         collect_focus(children, ring, input_i, radio_i, cb_i, btn_i);
                     }
                     MarkdownFormBlock::Row { cols, .. } => {
@@ -1449,6 +1527,9 @@ impl InteractiveMarkdownModal {
                         MarkdownFormBlock::Checkbox(_) | MarkdownFormBlock::Buttons(_) => {
                             rows += 2;
                         }
+                        MarkdownFormBlock::AlignedGroup { children, .. } => {
+                            rows += estimate_rows(children, w, fields, field_idx);
+                        }
                         MarkdownFormBlock::Fieldset { children, .. } => {
                             rows += 3 + estimate_rows(
                                 children,
@@ -1503,7 +1584,17 @@ impl InteractiveMarkdownModal {
 
     /// Renders the current page of the interactive Markdown form modal.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
-        let eff_title = self.active_title();
+        let base_title = self.active_title();
+        let eff_title = if let Some(ref busy) = self.busy_label {
+            let frame = self.spinner_style.current_frame();
+            if busy.is_empty() {
+                format!("{base_title}  {frame}")
+            } else {
+                format!("{base_title}  {frame} {busy}")
+            }
+        } else {
+            base_title
+        };
         let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
         let flags = crate::ModalEvalFlags::default();
         let geom = if self.is_fullscreen() {
@@ -1553,6 +1644,7 @@ impl InteractiveMarkdownModal {
             ButtonRow {
                 start_btn_idx: usize,
                 count: usize,
+                align: bashmenu_core::ResolvedAlign,
             },
             FieldsetTop {
                 legend: Option<String>,
@@ -1600,6 +1692,7 @@ impl InteractiveMarkdownModal {
             blocks: &[MarkdownFormBlock],
             width: usize,
             inherited_dir: bashmenu_core::TextDir,
+            inherited_align: Option<bashmenu_core::Align>,
             styles: &ResolvedThemeStyles,
             counters: &mut BuildCounters,
             vrows: &mut Vec<VirtualRow>,
@@ -1622,7 +1715,7 @@ impl InteractiveMarkdownModal {
                             },
                         );
                         let resolved_align = bashmenu_core::resolve_align(
-                            bashmenu_core::Align::Start,
+                            inherited_align.unwrap_or(bashmenu_core::Align::Start),
                             inherited_dir,
                         );
                         for (_, line) in rendered {
@@ -1659,6 +1752,26 @@ impl InteractiveMarkdownModal {
                             });
                         }
                         vrows.push(VirtualRow::Blank);
+                    }
+                    MarkdownFormBlock::AlignedGroup {
+                        align,
+                        dir,
+                        children,
+                    } => {
+                        let eff_dir = dir.unwrap_or(inherited_dir);
+                        let eff_align = (*align).or(inherited_align);
+                        build_vrows(
+                            modal,
+                            children,
+                            width,
+                            eff_dir,
+                            eff_align,
+                            styles,
+                            counters,
+                            vrows,
+                            focus_vrows,
+                            base_row_offset,
+                        );
                     }
                     MarkdownFormBlock::Input { prefix, .. } => {
                         let f_idx = counters.field;
@@ -1714,9 +1827,14 @@ impl InteractiveMarkdownModal {
                         let count = btns.len();
                         counters.button += count;
                         let vr = base_row_offset + vrows.len();
+                        let resolved_align = bashmenu_core::resolve_align(
+                            inherited_align.unwrap_or(bashmenu_core::Align::Start),
+                            inherited_dir,
+                        );
                         vrows.push(VirtualRow::ButtonRow {
                             start_btn_idx: start_idx,
                             count,
+                            align: resolved_align,
                         });
                         for b_idx in start_idx..start_idx + count {
                             focus_vrows.push((FormFocus::Button(b_idx), vr, vr));
@@ -1746,6 +1864,7 @@ impl InteractiveMarkdownModal {
                             children,
                             inner_w,
                             eff_dir,
+                            Some(*align),
                             styles,
                             counters,
                             &mut child_vrows,
@@ -1765,6 +1884,8 @@ impl InteractiveMarkdownModal {
                     MarkdownFormBlock::Row {
                         gap,
                         stack_below,
+                        align: row_align,
+                        valign: row_valign,
                         dir,
                         cols,
                     } => {
@@ -1778,13 +1899,20 @@ impl InteractiveMarkdownModal {
                             let row_start = base_row_offset + vrows.len();
                             let mut col_vrows_list: Vec<Vec<VirtualRow>> =
                                 Vec::with_capacity(cols.len());
+                            let mut col_focus_ranges: Vec<(usize, usize)> =
+                                Vec::with_capacity(cols.len());
                             for (col, &cw) in cols.iter().zip(col_ws.iter()) {
+                                let focus_start = focus_vrows.len();
                                 let mut cv = Vec::new();
+                                // Row/col alignment scopes strictly to this row's columns and does
+                                // not bleed from an outer <row> into nested <row> containers.
+                                let col_align = col.align.or(*row_align);
                                 build_vrows(
                                     modal,
                                     &col.children,
                                     cw,
                                     eff_dir,
+                                    col_align,
                                     styles,
                                     counters,
                                     &mut cv,
@@ -1794,6 +1922,7 @@ impl InteractiveMarkdownModal {
                                 while matches!(cv.last(), Some(VirtualRow::Blank)) {
                                     cv.pop();
                                 }
+                                col_focus_ranges.push((focus_start, focus_vrows.len()));
                                 col_vrows_list.push(cv);
                             }
                             // Compute horizontal x offsets (mirrored right-to-left for RTL)
@@ -1812,8 +1941,37 @@ impl InteractiveMarkdownModal {
                                 }
                             }
                             let max_h = col_vrows_list.iter().map(|v| v.len()).max().unwrap_or(0);
+                            let mut padded_cols: Vec<Vec<VirtualRow>> =
+                                Vec::with_capacity(cols.len());
+                            for (idx, (col, mut cv)) in cols.iter().zip(col_vrows_list).enumerate()
+                            {
+                                let eff_valign = col
+                                    .valign
+                                    .or(*row_valign)
+                                    .unwrap_or(bashmenu_core::VAlign::Top);
+                                let top_pad = bashmenu_core::valign_offset(
+                                    eff_valign,
+                                    max_h.min(u16::MAX as usize) as u16,
+                                    cv.len().min(u16::MAX as usize) as u16,
+                                ) as usize;
+                                if top_pad > 0 {
+                                    // Shift all focusable virtual-row ranges emitted by this
+                                    // column so keyboard scrolling and hit-testing track the
+                                    // vertical alignment padding.
+                                    let (f_start, f_end) = col_focus_ranges[idx];
+                                    for entry in &mut focus_vrows[f_start..f_end] {
+                                        entry.1 += top_pad;
+                                        entry.2 += top_pad;
+                                    }
+                                    let mut padded = Vec::with_capacity(top_pad + cv.len());
+                                    padded.resize_with(top_pad, || VirtualRow::Blank);
+                                    padded.append(&mut cv);
+                                    cv = padded;
+                                }
+                                padded_cols.push(cv);
+                            }
                             let mut iterators: Vec<_> =
-                                col_vrows_list.into_iter().map(|v| v.into_iter()).collect();
+                                padded_cols.into_iter().map(|v| v.into_iter()).collect();
                             for _ in 0..max_h {
                                 let mut band = Vec::with_capacity(cols.len());
                                 for idx in 0..cols.len() {
@@ -1827,11 +1985,13 @@ impl InteractiveMarkdownModal {
                         } else {
                             // Narrow terminal: auto-stack columns vertically at full width
                             for col in cols {
+                                let col_align = col.align.or(*row_align);
                                 build_vrows(
                                     modal,
                                     &col.children,
                                     width,
                                     eff_dir,
+                                    col_align,
                                     styles,
                                     counters,
                                     vrows,
@@ -1865,6 +2025,7 @@ impl InteractiveMarkdownModal {
                 blocks,
                 avail_w,
                 page_dir,
+                None,
                 styles,
                 &mut counters,
                 &mut vrows,
@@ -2259,8 +2420,22 @@ impl InteractiveMarkdownModal {
                 VirtualRow::ButtonRow {
                     start_btn_idx,
                     count,
+                    align,
                 } => {
-                    let mut cur_x = row_x;
+                    let total_w: usize = (0..*count)
+                        .filter_map(|offset| modal.buttons.get(start_btn_idx + offset))
+                        .map(|spec| {
+                            let label = InteractiveMarkdownModal::button_label(spec);
+                            unicode_width::UnicodeWidthStr::width(format!(" [ {label} ] ").as_str())
+                        })
+                        .sum::<usize>()
+                        + count.saturating_sub(1);
+                    let pad_left = match align {
+                        bashmenu_core::ResolvedAlign::Left => 0,
+                        bashmenu_core::ResolvedAlign::Center => row_w.saturating_sub(total_w) / 2,
+                        bashmenu_core::ResolvedAlign::Right => row_w.saturating_sub(total_w),
+                    };
+                    let mut cur_x = row_x.saturating_add(pad_left as u16);
                     for offset in 0..*count {
                         let idx = start_btn_idx + offset;
                         let Some(spec) = modal.buttons.get(idx) else {
@@ -2268,12 +2443,21 @@ impl InteractiveMarkdownModal {
                         };
                         let label = InteractiveMarkdownModal::button_label(spec);
                         let rendered = format!(" [ {label} ] ");
-                        let btn_w = rendered.chars().count() as u16;
+                        let btn_w = unicode_width::UnicodeWidthStr::width(rendered.as_str()) as u16;
                         if cur_x >= right_bound {
                             break;
                         }
-                        let max_chars = (right_bound - cur_x) as usize;
-                        let clipped: String = rendered.chars().take(max_chars).collect();
+                        let max_cols = (right_bound - cur_x) as usize;
+                        let mut clipped = String::new();
+                        let mut clipped_w = 0usize;
+                        for ch in rendered.chars() {
+                            let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                            if clipped_w + cw > max_cols {
+                                break;
+                            }
+                            clipped.push(ch);
+                            clipped_w += cw;
+                        }
                         let base_btn = match spec.button_type {
                             ButtonType::Cancel => styles.modal_cancel_button,
                             ButtonType::Submit
@@ -2291,7 +2475,7 @@ impl InteractiveMarkdownModal {
                             base_btn
                         };
                         buf.set_string(cur_x, y, &clipped, btn_style);
-                        button_rects[idx] = Rect::new(cur_x, y, clipped.chars().count() as u16, 1);
+                        button_rects[idx] = Rect::new(cur_x, y, clipped_w as u16, 1);
                         cur_x = cur_x.saturating_add(btn_w + 1);
                     }
                 }

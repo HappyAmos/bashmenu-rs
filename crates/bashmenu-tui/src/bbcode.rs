@@ -4,7 +4,56 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::spinner::SpinnerStyle;
 use crate::unicode_font::{unicode_fonts_enabled, UnicodeFont};
+
+/// Parses a BBCode `[spinner...]` tag body (without surrounding `[` `]`).
+///
+/// Accepts:
+/// - `spinner` (default `SpinnerStyle::Braille`)
+/// - `spinner=<style>` (e.g. `spinner=clock`)
+/// - `spinner style="<style>"` or `spinner style=<style>`
+///
+/// Returns `Some(style)` if valid, or `None` if not a spinner opening tag.
+pub fn parse_bbcode_spinner_tag(content: &str) -> Option<SpinnerStyle> {
+    let trimmed = content.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "spinner" {
+        return Some(SpinnerStyle::default());
+    }
+    if let Some(rest) = lower.strip_prefix("spinner=") {
+        let style_name = rest.trim().trim_matches('"').trim_matches('\'');
+        return SpinnerStyle::parse(style_name);
+    }
+    if let Some(rest) = lower.strip_prefix("spinner ") {
+        let rest = rest.trim();
+        if let Some(val) = rest.strip_prefix("style=") {
+            let style_name = val.trim().trim_matches('"').trim_matches('\'');
+            return SpinnerStyle::parse(style_name);
+        }
+    }
+    None
+}
+
+/// Returns `true` if `text` contains any inline `[spinner...]` BBCode tag or
+/// `<spinner...>` HTML tag so TUI event loops know when to tick animations.
+pub fn contains_spinner_markup(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    for (needle, valid_next) in [
+        ("[spinner", &[']', '=', ' ', '\t'][..]),
+        ("<spinner", &['>', '/', ' ', '\t', '\r', '\n'][..]),
+    ] {
+        let mut search = lower.as_str();
+        while let Some(pos) = search.find(needle) {
+            let rest = &search[pos + needle.len()..];
+            if rest.chars().next().is_some_and(|c| valid_next.contains(&c)) {
+                return true;
+            }
+            search = rest;
+        }
+    }
+    false
+}
 
 /// Parses standard and extended color names or hex codes into `ratatui::style::Color`
 pub fn parse_color(name: &str) -> Option<Color> {
@@ -85,7 +134,12 @@ pub fn is_bbcode_tag(content: &str) -> bool {
             | "/on"
             | "/font"
             | "/ufont"
+            | "/spinner"
     ) {
+        return true;
+    }
+
+    if parse_bbcode_spinner_tag(&clean).is_some() {
         return true;
     }
 
@@ -243,6 +297,38 @@ impl BbcodeParserState {
 
                         let prev_was_flip = ufont_active && current_font == Some(UnicodeFont::Flip);
                         let clean = tag_str.trim().to_lowercase();
+                        if let Some(sp_style) = parse_bbcode_spinner_tag(&tag_str) {
+                            let frame = sp_style.current_frame();
+                            spans.push(Span::styled(frame.to_string(), current_style));
+                            // Insert a space if immediately followed by non-whitespace,
+                            // non-tag, non-punctuation text (e.g. `[spinner=clock]Loading[/spinner]`).
+                            let next_idx = close_idx + 1;
+                            if let Some(&next_ch) = chars.get(next_idx) {
+                                if !next_ch.is_whitespace()
+                                    && !matches!(
+                                        next_ch,
+                                        '[' | '<'
+                                            | ')'
+                                            | ']'
+                                            | '}'
+                                            | ','
+                                            | '.'
+                                            | ';'
+                                            | ':'
+                                            | '!'
+                                            | '?'
+                                    )
+                                {
+                                    pending.push(' ');
+                                }
+                            }
+                            i = close_idx + 1;
+                            continue;
+                        }
+                        if clean == "/spinner" {
+                            i = close_idx + 1;
+                            continue;
+                        }
                         if clean == "/font" || clean == "/ufont" {
                             // Pop the most recent font frame without discarding nested style frames.
                             if let Some(pos) = self
@@ -439,6 +525,21 @@ pub fn truncate_to_width(text: &str, max_w: usize) -> String {
                 let tag_candidate: String = chars[i + 1..close_idx].iter().collect();
                 if is_bbcode_tag(&tag_candidate) {
                     let clean = tag_candidate.trim().to_lowercase();
+                    if let Some(sp_style) = parse_bbcode_spinner_tag(&tag_candidate) {
+                        let sw = sp_style.max_display_width(ufont_active);
+                        if vis + sw > max_w {
+                            break;
+                        }
+                        vis += sw;
+                        out.push_str(&chars[i..=close_idx].iter().collect::<String>());
+                        i = close_idx + 1;
+                        continue;
+                    }
+                    if clean == "/spinner" {
+                        out.push_str(&chars[i..=close_idx].iter().collect::<String>());
+                        i = close_idx + 1;
+                        continue;
+                    }
                     if clean == "/font" || clean == "/ufont" {
                         if let Some(pos) = font_stack.iter().rposition(|entry| entry.1) {
                             let restored = font_stack[pos.saturating_sub(1)].0;
@@ -607,5 +708,46 @@ mod tests {
         // Disabling Unicode fonts via override falls back cleanly to ASCII while stripping tags.
         crate::unicode_font::set_unicode_fonts_override(Some(false));
         assert_eq!(strip_bbcode("[font=fraktur]Plain[/font]"), "Plain");
+    }
+
+    #[test]
+    fn test_bbcode_spinner_tags_and_detection() {
+        assert_eq!(
+            parse_bbcode_spinner_tag("spinner"),
+            Some(SpinnerStyle::Braille)
+        );
+        assert_eq!(
+            parse_bbcode_spinner_tag("spinner=clock"),
+            Some(SpinnerStyle::Clock)
+        );
+        assert_eq!(
+            parse_bbcode_spinner_tag("spinner style=\"moon\""),
+            Some(SpinnerStyle::Moon)
+        );
+        assert_eq!(parse_bbcode_spinner_tag("spinner=nonexistent"), None);
+        assert!(contains_spinner_markup("Working [spinner=arc] now"));
+        assert!(contains_spinner_markup("<spinner style=\"dots\" />"));
+        assert!(!contains_spinner_markup("Plain [b]text[/b]"));
+        assert!(!contains_spinner_markup("[spinners] and <spinners>"));
+
+        let stripped = strip_bbcode("[spinner=ascii]Loading[/spinner]");
+        assert!(
+            stripped.ends_with(" Loading"),
+            "expected spinner frame + space + Loading, got {stripped:?}"
+        );
+        assert!(SpinnerStyle::Ascii
+            .frames()
+            .iter()
+            .any(|f| stripped.starts_with(f)));
+
+        // Closing punctuation after [spinner] must not get an extra space.
+        let parens = strip_bbcode("([spinner=ascii])");
+        assert_eq!(parens.len(), 3, "expected no stray space: {parens:?}");
+
+        // truncate_to_width accounts for spinner width and never corrupts font_stack.
+        let trunc = truncate_to_width("[spinner=bounce]Hello", 6);
+        assert_eq!(trunc, "[spinner=bounce]");
+        let trunc_font = truncate_to_width("[font=wide][spinner=ascii]AB[/font]", 3);
+        assert!(trunc_font.starts_with("[font=wide][spinner=ascii]"));
     }
 }

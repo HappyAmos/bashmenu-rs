@@ -216,6 +216,22 @@ impl PluginEngine {
             .unwrap_or(false)
     }
 
+    /// Returns `true` if any plugin command is currently executing in the background.
+    pub fn has_any_in_flight(&self) -> bool {
+        self.in_flight
+            .lock()
+            .map(|set| !set.is_empty())
+            .unwrap_or(false)
+    }
+
+    /// Returns a snapshot of all plugin keys currently executing in the background.
+    pub fn in_flight_keys(&self) -> HashSet<String> {
+        self.in_flight
+            .lock()
+            .map(|set| set.clone())
+            .unwrap_or_default()
+    }
+
     /// Parse `settings.plugins` from `BashMenuConfig` into structured `PluginConfig`.
     pub fn parse_plugins(config: &BashMenuConfig) -> PluginConfig {
         let mut result = PluginConfig::default();

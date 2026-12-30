@@ -39,6 +39,7 @@ settings:
   modal_animation: zoom
   modal_animation_speed: fast
   marquee_speed: normal
+  spinner_style: braille
   framebuffer: auto
   framebuffer_font: auto
   tty_mouse_enabled: true

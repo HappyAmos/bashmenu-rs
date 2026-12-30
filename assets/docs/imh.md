@@ -105,12 +105,14 @@ When `refresh` is set (positive seconds such as `5` or `"10s"`; `0`, negative
 values, `false`, or invalid strings disable auto-refresh), BashMenu runs
 `refresh_action`—or the first `{run:...}` directive on the current page,
 falling back to page `0`—in the background without blocking the modal,
-appending `--auto-refresh` to its arguments. Background refreshes allow
-`--ui-rpc-set-var`, `--ui-rpc-set-content`, `--ui-rpc-toast`, and
-`--ui-rpc-placeholder`, reject disruptive calls (`--ui-rpc-param`,
-`--ui-rpc-message`, `--ui-rpc-clipboard-copy`, `--ui-rpc-goto`) with
-`ok: false, cancelled: true`, and cancel in-flight child processes cleanly
-if you close the modal or trigger a user action.
+appending `--auto-refresh` to its arguments. While a refresh tick runs, the
+modal title bar displays `<spinner> Refreshing...` using the active
+`spinner_style`. Background refreshes allow `--ui-rpc-set-var`,
+`--ui-rpc-set-content`, `--ui-rpc-toast`, and `--ui-rpc-placeholder`, reject
+disruptive calls (`--ui-rpc-param`, `--ui-rpc-message`,
+`--ui-rpc-clipboard-copy`, `--ui-rpc-goto`) with `ok: false, cancelled: true`,
+and cancel in-flight child processes cleanly if you close the modal or trigger
+a user action.
 
 ---
 
@@ -242,6 +244,44 @@ and form elements:
 - `<section id="..." title="...">` for multi-page navigation.
 - `<form>`, `<fieldset>`, `<row>`, `<col>`, alignment attributes, and
   `dir="rtl"` right-to-left layout support.
+- **Aligned & directional container blocks:** Multi-line and single-line
+  containers accept `align="left|center|right|start|end"` (`middle` aliases
+  `center`; `style="text-align: ..."` supported) and `dir="ltr|rtl"` on
+  `<div>`, `<p>`, `<center>` (defaults to `center`), `<blockquote>`, `<form>`
+  (preserving its `action` attribute, or inheriting an outer form's action),
+  `<header>`, `<footer>`, `<aside>`, `<nav>`, and `<main>`. Single-line aligned
+  headings (`<h1>`–`<h6>`) also accept `align` and `dir`. Multi-line
+  containers apply alignment and direction to nested child blocks, and nested
+  `dir` containers preserve the outer `align` (for example, `<div dir="rtl">`
+  inside `<div align="center">` stays centered). Single-line text wrappers such
+  as `<center>`, `<p align="...">`, and `<div align="...">` preserve inline
+  HTML tags inside them (such as `<spinner>`, `<b>`, `<i>`, and `<font>`).
+  Single-line aligned containers wrapping interactive controls (such as
+  `<div align="center"><button type="ok">Go</button></div>`) and button rows
+  inside aligned containers align left, center, or right accordingly. Fenced
+  code blocks (`` ``` `` or `~~~`) inside multi-line containers do not skew
+  nesting depth.
+- **`<row>` & `<col>` alignment:** `<row>` accepts `gap`, `stack-below` (alias
+  `stack_below`), `dir="ltr|rtl"`, `align`, and `valign="top|middle|bottom"`
+  (`center` aliases `middle`; `style="vertical-align: ..."` supported). `<col>`
+  accepts `width`, `align`, and `valign`. Side-by-side columns pad shorter
+  columns vertically relative to the tallest sibling (default `top`) and shift
+  focusable widget positions so keyboard scrolling and mouse clicks stay
+  accurate. Alignment on `<row>` and `<col>` stays scoped to that `<row>`'s
+  columns and never bleeds into nested `<row>` containers (each nested `<row>`
+  starts fresh unless it declares its own alignment). On narrow screens where
+  columns stack vertically, `valign` has no vertical slack to pad, while
+  `align` still applies.
+- **Inline loading spinners:** Both BBCode (`[spinner]`, `[spinner=<style>]`,
+  `[spinner style="<style>"]`, and `[spinner=<style>]Label[/spinner]`; see
+  [macros.md — BBCode](macros.md#bbcode)) and inline HTML (`<spinner>`,
+  `<spinner style="<style>" />`, and
+  `<spinner style="<style>">Label</spinner>`) render animated monochrome frames
+  in paragraphs, headings, and Markdown table cells. Inline HTML inserts a space before the label and avoids stray spaces
+  before closing punctuation (`)`, `]`, `}`, `,`, `.`, `;`, `:`, `!`, `?`);
+  omitted or unrecognized `style` uses `braille` (see
+  [bashmenu.md — Spinners](bashmenu.md#spinner)). The event loop ticks at the
+  spinner cadence only while a busy or inline spinner is active.
 - `<script lang="bash" id="...">` (or `python`, `js`, etc.) for reserved
   on-demand handlers.
 - Form submissions export both individual widget environment variables and a
@@ -327,11 +367,11 @@ During background `refresh:` ticks (`--auto-refresh`), only
 `--ui-rpc-placeholder` are permitted; `--ui-rpc-param`, `--ui-rpc-message`,
 `--ui-rpc-clipboard-copy`, and `--ui-rpc-goto` return
 `ok: false, cancelled: true` and are skipped. In-flight background refreshes
-are cancelled cleanly if you close the modal or trigger a user action. Manual
-`type="action"` button runs keep the modal visible on screen, updating fields,
-content, and toasts live in place; they suspend lazily only when a script
-invokes `--ui-rpc-param` or `--ui-rpc-message`, and reset the auto-refresh
-timer upon completion.
+are cancelled cleanly if you close the modal or trigger a user action. Manual `type="action"` button runs keep the modal visible on screen with
+`<spinner> Running...` in the modal title bar, updating fields, content, and
+toasts live in place; they suspend lazily only when a script invokes
+`--ui-rpc-param` or `--ui-rpc-message`, and reset the auto-refresh timer upon
+completion.
 
 ---
 
