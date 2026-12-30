@@ -46,7 +46,7 @@ themeedit --theme dracula
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
 | `-N`, `--no-save` | — | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`<version> \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -98,8 +98,8 @@ stays blank for non-color tokens or category headings.
 <a id="pickers"></a>
 ## Color, Border, and Glyph Pickers
 
-- **Color Picker:** Supports `1: 256 Palette`, `2: TrueColor`, and
-  `3: Hex Code` tabs, plus `[F2] Apply to Base (1:Menu)` on override tabs
+- **Color Picker:** Supports `1: 256 Palette`, `2: TrueColor`, `3: Hex Code`,
+  and `4: Theme` tabs, plus `[F2] Apply to Base (1:Menu)` on override tabs
   and `[F3] Derive From Background Image` when a wallpaper is configured.
 - **Auto-Derive (`F5`):** Derives palette colors from the configured
   wallpaper image after confirmation.
@@ -109,16 +109,23 @@ stays blank for non-color tokens or category headings.
 - **`Layouts:` Category Pickers:** Expand `Layouts:` to choose validated
   `.html` templates from `layouts/` for `BashMenu Layout` (`theme.layout`,
   formerly `Layout`), `Note Layout`, `MenuEdit Layout`, `ShortcutEdit Layout`,
-  `BashEdit Layout`, `ThemeEdit Layout`, and all 12 modal layouts (`Modal`,
+  `BashEdit Layout`, `ThemeEdit Layout`, and all 15 modal layouts (`Modal`,
   `Grid Picker`, `Color Picker`, `File Picker`, `Wallpaper Modal`,
   `SpellCheck Modal`, `Item Edit Modal`, `Leader Settings`, `Shortcut Modal`,
-  `Mouse Settings`, `Calculator Layout`, and `Clock Layout`). Matching
+  `Mouse Settings`, `Calculator Layout`, `Clock Layout`, `Date Picker Layout`,
+  `Time Picker Layout`, and `Date & Time Picker Layout`). Matching
   `settings.*_layout` keys in `bashmenu.yml` override theme choices unless set
   to `"[ default ] (inherit)"`. See [layouts.md](layouts.md).
 - **Background & Gradient Controls (`Theme:` category):** Configure theme
   backgrounds non-destructively:
   - `Background Type`: Cycles `Solid`, `Image`, and `Gradient` without erasing
     saved image paths or gradient colors.
+  - `Background Renderer`: Shown when `Background Type` is `Image` or
+    `Gradient` (hidden on `Solid`), right below `Background Type`. Toggles
+    between `Full Pixel` (default, omits `renderer` in YAML) and `ANSI`
+    (`renderer: ansi`) via `Enter`, `Space`, click, `+`/`=`, or `-`/`_`.
+    Press `Delete` or `Backspace` to reset only `renderer` back to
+    `Full Pixel` without removing the wallpaper or gradient.
   - `Text-Mode Fallback`: Controls `fallback_image` when `Background Type` is
     `Image` on non-Kitty/non-`/dev/fb0` terminals (same image, `none`,
     `gradient`, or a custom file path).
@@ -130,7 +137,8 @@ stays blank for non-color tokens or category headings.
     (ordered), and `scanlines`.
   - **Wallpaper Config Modal (`modal-background.html`):** Includes a
     `Text-Mode Fallback` cycler, `Fallback Image` text input, and `[Browse]`
-    button (`bg-fallback-mode` and `bg-fallback-image` slots).
+    button (`bg-fallback-mode` and `bg-fallback-image` slots), and preserves
+    any configured `background.renderer` value when saving.
 - **Display & Border Toggles (`Theme:` category):** Toggle
   `Display Indicator`, `Display Icon`, `Display Shortcut`,
   `Display Divider`, and `Tint Borders` (`tint_borders`) between `true` and
@@ -171,8 +179,8 @@ stays blank for non-color tokens or category headings.
     `Show Timezone` (`auto`, `true`, `false`), and `Label Position` (`inline`,
     `top`, `bottom`, `left`, `right`, `start`, `end`). Inherited fields show
     `<default> (auto)` (or `auto (<default>)` for booleans). Press `Enter`, `Space`, or click to
-    cycle values (or edit `Timezone` inline, leaving blank to reset), or
-    `Delete` to reset a field to the layout default (pruning empty
+    cycle values (or edit `Label` and `Timezone` inline, leaving blank to
+    reset), or `Delete` to reset a field to the layout default (pruning empty
     `widget-clocks` entries automatically).
   - **Plugin widget controls (`<plugin-id>` sub-groups):** Each detected
     `<object type="plugin" />` (or saved `widget-plugins.<id>` entry) gets a

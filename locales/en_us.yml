@@ -297,7 +297,7 @@ menuedit:
   chk_external: "External Execution (external=true)"
   action_lbl_command: "Shell Command (command):"
   action_lbl_script: "Script Path (script):"
-  action_lbl_file: "File to Edit (file):"
+  action_lbl_file: "File Path (file):"
   action_lbl_config: "Configuration Key (key):"
   action_lbl_python: "Python Expression / Routine (python):"
   action_lbl_submenu: "Submenu Action / Submenu Title:"
@@ -368,7 +368,7 @@ bmpager:
   help_markdown: |-
     # BashMenu Pager — Help & Manual
 
-    Interactive full-screen text pager for terminal output and files. Supports ANSI color preservation, soft line wrapping, syntax highlighting, CommonMark rendering, interactive hyperlinks with in-place history, and external editor integration.
+    Interactive full-screen text pager for terminal output and files. Supports ANSI color preservation, soft line wrapping, syntax highlighting, CommonMark rendering (including 25 Unicode font tags and multi-line `<br/>` table cells), interactive hyperlinks with in-place history, and external editor integration.
 
     ## Usage
 
@@ -411,6 +411,7 @@ bmpager:
     | :--- | :--- |
     | `r`, `R` | Toggle between rendered view (Markdown) and raw source |
     | `w`, `W` | Toggle soft line wrapping (plain/ANSI/raw text) |
+    | `p` | Pause or resume animated GIF playback in Markdown documents |
     | `e`, `E` | Open file in editor (system `$EDITOR` or built-in `bashedit`); reloads on save |
     | `h`, `?`, `F1` | Open / close this help modal |
     | `q`, `Q`, `ESC` | Close help modal / exit pager |
@@ -421,7 +422,8 @@ bmpager:
     | :--- | :--- |
     | `-h`, `--help` | Print CLI help screen and exit |
     | `-V`, `--version` | Display pager version |
-    | `-i`, `--imh`, `--markdown`, `--html` | Render input formatted as Markdown/HTML |
+    | `-i`, `-m`, `--imh`, `--markdown`, `--html` | Render input formatted as Markdown/HTML (25 Unicode font tags, `<br/>` table cells) |
+    | `-t`, `--tty` | Print formatted/highlighted output to stdout and exit |
     | `-w`, `--wrap` | Soft-wrap non-markdown text lines to window width |
     | `--remote-images` | Download and cache remote `http(s)://` Markdown images (opt-in) |
     | `--base-dir=DIR` | Base directory for resolving relative Markdown images and links |
@@ -438,6 +440,10 @@ bmpager:
     | `--max-lines=N` | Maximum lines to buffer (default: 1,000,000) |
     | `--file=PATH` | Target file to associate with piped input |
     | `--reload-cmd=CMD` | Command to refresh spool after editing |
+    | `--local` | Load configs and themes from current working directory |
+    | `--repo` | Load configs and themes from repository `defaults/` |
+    | `--no-config` | Disable reading on-disk configuration and theme files |
+    | `-N`, `--no-save` | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`) |
     | `-l`, `--locale=LOC` | Override active localization language code |
   line_indicator: "Line {line}/{total}"
   pattern_not_found: "pattern not found: {pattern}"
@@ -511,7 +517,7 @@ ymlcheck:
   valid_locale: "Locale string table is valid."
   valid_notebook: "Notebook file is valid."
   valid_cheat: "Cheat configuration is valid."
-  valid_layout: "Menu layout HTML is valid."
+  valid_layout: "Layout HTML is valid."
   error_prefix: "Validation error:"
 
 help:
@@ -546,6 +552,9 @@ help:
     | {{dir_picker:name}} | Folder name without parent path |
     | {{dir_picker:dir}} | Parent directory path of chosen folder |
     | {{dir_picker_new}} | Directory chooser allowing creation of new folders ('n') |
+    | {{date_picker}} | Modular calendar date picker (YYYY-MM-DD; optional :mon/:monday, :sun/:sunday, :raw) |
+    | {{time_picker}} | Modular time spinner (default 12h hh:mm AM/PM; optional :24h/:24, :12h/:12, :seconds/:sec/:s, :raw) |
+    | {{datetime_picker}} | Combined calendar + time picker (optional :24h/:12h, :seconds/:sec/:s, :mon/:sun, :raw) |
 
     ## System & Path Placeholders
     | Macro | Description | Value |
@@ -565,6 +574,14 @@ help:
     | {{scripts}} | Alias for {{scripts_dir}} | {scripts} |
     | {{templates_dir}} | Templates directory path ({{config_dir}}/templates) | {templates_dir} |
     | {{templates}} | Alias for {{templates_dir}} | {templates} |
+    | {{layouts_dir}} | Layouts directory path ({{config_dir}}/layouts) | {layouts_dir} |
+    | {{layouts}} | Alias for {{layouts_dir}} | {layouts} |
+    | {{plugins_dir}} | Plugins directory path ({{config_dir}}/plugins) | {plugins_dir} |
+    | {{plugins}} | Alias for {{plugins_dir}} | {plugins} |
+    | {{imh_dir}} | IMH documents directory path ({{config_dir}}/imh) | {imh_dir} |
+    | {{imh}} | Alias for {{imh_dir}} | {imh} |
+    | {{assets_dir}} | Assets directory path ({{dev_dir}}/assets with --repo, else {{config_dir}}/assets) | {assets_dir} |
+    | {{assets}} | Alias for {{assets_dir}} | {assets} |
     | {{cache_dir}} | Cache directory path ({{home}}/.cache/bashmenu) | {cache_dir} |
     | {{cache}} | Alias for {{cache_dir}} | {cache} |
     | {{notebooks_dir}} | Notebooks directory path ({{config_dir}}/notebooks, or {{config_dir}} with --repo) | {notebooks_dir} |
@@ -638,6 +655,14 @@ help:
     | {{window_height}} | Inner terminal window line height |
     | {{screen_width}} | Full terminal screen column width |
     | {{divider}} | Themed horizontal divider bar ({{ascii:196}}) |
+    | {{menu.title}} | Current menu title in `menu*.html` banners/static cells |
+    | {{menu.item}} | Selected item label (without `[...]` data tag) in `menu*.html` |
+    | {{menu.data}} | Selected item `[...]` data text in `menu*.html` |
+    | {{menu.path}} | Breadcrumb trail from root menu joined by ` > ` in `menu*.html` |
+    | {{menu.shortcut}} | Assigned hotkey for selected item in `menu*.html` |
+    | {{menu.index}} | 1-based selected item index among selectable items in `menu*.html` |
+    | {{menu.count}} | Total selectable items in current menu in `menu*.html` |
+    | {{menu.depth}} | Submenu nesting depth (`0` = root) in `menu*.html` |
 
     ## Special Encodings & Dynamic Macros
     | Macro / Placeholder | Description |
@@ -649,10 +674,12 @@ help:
     | {{<placeholder>:if-true-text="...":if-false-text="..."}} | Maps boolean results (`true`/`false`, `yes`/`no`, `1`/`0`) or `{{command:...}}`/`{{cmd:...}}` exit status (`0`/non-zero on non-boolean stdout) to custom text; use either or both (`""` = blank) |
     | {{toast:SECONDS:"MESSAGE"}} | Displays non-blocking popup toast message |
     | {{nf:<char>:<hex>:<emoji>}} | Adaptive Nerd Font / Unicode / Emoji glyph |
+    | {{plugin_dir}} | Inside plugin HTML fragments: bundle directory path |
+    | {{var:<name>}} | Plugin `data-<name>` variable or read-only `[IMH]` parameter (frontmatter `vars:` < `<body data-*>` < `--var`/menu `vars:`) |
     | {{app.<key.path>}} | Configuration key in bashmenu.yml (e.g. {{app.theme}}) |
     | {{env:<var_name>}} | Environment variable value (e.g. {{env:USER}}) |
     | {{env}} / {{environment}} | Environment inspection modal / overview table |
-    | {{info:<path>}} / {{imarkdown:<path>}} | Renders Markdown / interactive Markdown file with YAML frontmatter (title, width, height, interactive) |
+    | {{info:<path>}} / {{imarkdown:<path>}} / {{imh:<path>}} / {{ihtml:<path>}} | Renders Markdown / interactive Markdown file with YAML frontmatter (title, width, height, interactive) |
     | {{menu:<path>}} | Links an external `.mnu` menu file as a live submenu (lazy-loaded, respects `settings.max_menu_depth`) |
     | {{concat: <s1>: <s2>}} | Concatenates two or more strings/macros (supports nesting, e.g. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Built-in action: opens BashMenu documentation manual |
@@ -691,6 +718,9 @@ help:
     | width: <1..100>[%] | Popup width as % of terminal width (accepts 80, "80", or "80%") |
     | height: <1..100>[%] | Popup height as % of terminal height (accepts 70, "70", or "70%") |
     | interactive: true | Enables reserved bashmenu-bash blocks, {{input}}, {{radio}}, {{checkbox}}, {{button}}, {{run}}, {{page}}/{{clear}}, and live {{id:...}} |
+    | refresh: <N\|"Ns"> | Positive auto-refresh interval in seconds (`0`, `false`, `off`, `none` disables) |
+    | refresh_action: <id> | Reserved script block ID run on each auto-refresh tick (defaults to first {{run:...}}) |
+    | vars: <map> | Read-only scalar parameter defaults exposed as {{var:<name>}} and BASHMENU_VAR_<UPPER_SNAKE> (all 6 known frontmatter keys auto-exposed) |
     | :allow-commands / --allow-commands | Opt-in directive on {{info:<path>:allow-commands}}, {{imh:<path>:allow-commands}}, or CLI --imh --allow-commands (Shift+F6 in bashedit) to allow {{command:...}} execution |
 
     ### Button Types (type="...")
@@ -698,7 +728,7 @@ help:
     | :--- | :--- | :--- |
     | submit (default) | Submit | Runs optional action, then advances to next {{page}} / {{clear}} (or closes, exit 0) |
     | ok | OK | Same as submit (runs optional action, advances or closes, exit 0) |
-    | action (button / run) | Run | Runs action in-place and stays on the current page |
+    | action (button / run) | Run | Runs action in-place keeping modal visible with live updates (suspends lazily only for --ui-rpc-param / --ui-rpc-message); resets auto-refresh timer |
     | back | Back | Runs optional action, then navigates to the previous page |
     | forward (next) | Next | Runs optional action, then navigates to the next page |
     | clipboard-copy | Copy | Copies data="..." to system clipboard + shows "Copied to clipboard" toast (plus optional action) |
@@ -765,6 +795,13 @@ help:
     Final result: **{{id:reply}}**
     {{button: type="back"}}    {{button: type="action": text="Go to page 1": page="page1"}}    {{button: type="ok"}}
     ~~~
+
+    ## BBCode & Unicode Font Tags (25 styles)
+    Use `[font=<name>]...[/font]` or `[ufont=<name>]...[/ufont]` (HTML: `<font face="<name>">...</font>` or `font="<name>"`); auto-falls back to plain ASCII on bare Linux TTYs without `/dev/fb0` TTF active:
+
+    - **Math (13):** `serif-bold`, `serif-italic`, `serif-bold-italic`, `sans`, `sans-bold`, `sans-italic`, `sans-bold-italic`, `script`, `script-bold`, `fraktur`, `fraktur-bold`, `double`, `mono`
+    - **Stylized (12):** `wide`, `smallcaps`, `sup`, `sub`, `circled`, `bubble-dark`, `squared`, `squared-dark`, `paren`, `flip`, `braille`, `runic`
+    - Note: `sub` leaves `b,c,d,f,g,q,w,y,z` as plain ASCII (no Unicode codepoints). On `/dev/fb0`, fullwidth `U+FF01..=U+FF5E` fall back to centered ASCII in TTF and 8x16 bitmap modes (`U+3000` blank).
   markdown_reference: |-
     # Markdown Syntax Reference
 
@@ -786,6 +823,8 @@ help:
     | `---` or `***` | Horizontal divider rule | [dim]────────────[/dim] |
     | ```` ```bash ```` | Fenced code block | [color=yellow]echo "hi"[/color] |
     | `\| Col 1 \| Col 2 \|` | Pipe-delimited Markdown table | ┌─┬─┐ │A│B│ └─┴─┘ |
+    | `<br>` / `<br/>` / `<br />` | Multi-line break inside table cells (preserves active BBCode/`[font=...]`) | Line 1 ↵ Line 2 |
+    | `[font=NAME]...[/font]` | 25 Unicode font styles (`[ufont=...]`, `<font face="NAME">`, bare-TTY ASCII fallback) | `serif-bold`, `script`, `fraktur`, `wide`, `runic`... |
 
 cli:
   help_template: |-
@@ -895,6 +934,7 @@ cli:
         -V, --version     Print the version and exit.
         -i, --imh,        Render input formatted as Markdown/HTML.
         --markdown, --html
+        -t, --tty         Print processed output directly to stdout and exit.
         -w, --wrap        Soft-wrap non-markdown text lines to window width.
         --remote-images   Download and cache remote http(s) Markdown images (opt-in).
         --base-dir=DIR    Base directory for resolving relative Markdown images/links.
@@ -913,6 +953,10 @@ cli:
         --max-lines=N     Store at most N input lines (default 1000000).
         --file=PATH       Associated file path to open when editing piped streams.
         --reload-cmd=CMD  Command to refresh spool after editing piped streams.
+        --local           Load configs and themes from current working directory.
+        --repo            Load configs and themes from repository defaults/.
+        --no-config       Disable reading on-disk configuration and theme files.
+        -N, --no-save     Load config normally, but block all saves.
         -l, --locale=LOC  Override active localization language code.
 
       Keys:
@@ -923,7 +967,8 @@ cli:
         /                 Search forward       n / N           Next / prev match
         l o               Follow / open link   e               Open in editor
         w W               Toggle soft-wrap     r R             Toggle raw view
-        h ? F1            Help manual modal    q Q Ctrl-C Esc  Quit
+        p                 Pause/resume GIF     h ? F1          Help manual modal
+        q Q Ctrl-C Esc    Quit
 
 calculator:
   title: "Calculator"

@@ -727,6 +727,7 @@ impl NoteViewerModal {
                 hide_completed_tasks: !self.show_completed,
                 allow_bbcode: false,
                 fill_background: false,
+                soft_break_as_hard_break: false,
             },
         )
     }

@@ -16,6 +16,7 @@ UPDATE_LAYOUTS=false
 UPDATE_PLUGINS=false
 UPDATE_TEMPLATES=false
 UPDATE_IMH=false
+UPDATE_FONTS=false
 MERGE_MENU=false
 OVERWRITE_CONFIG=false
 BINARIES_ONLY=false
@@ -56,6 +57,9 @@ for arg in "$@"; do
         --update-imh)
             UPDATE_IMH=true
             ;;
+        --update-fonts)
+            UPDATE_FONTS=true
+            ;;
         --overwrite)
             OVERWRITE_CONFIG=true
             ;;
@@ -82,8 +86,9 @@ for arg in "$@"; do
             echo "  --update-plugins        Install updated upstream plugins into ~/.config/bashmenu/plugins (creates .bak for modified copies)"
             echo "  --update-templates      Install updated upstream templates into ~/.config/bashmenu/templates (creates .bak for modified copies)"
             echo "  --update-imh            Install updated upstream IMH documents into ~/.config/bashmenu/imh (creates .bak for modified copies)"
+            echo "  --update-fonts          Install updated upstream bundled fonts into ~/.config/bashmenu/fonts (creates .bak for modified copies)"
             echo "  --overwrite             Overwrite ALL ~/.config/bashmenu files with installer defaults (saves a .zip backup first)"
-            echo "  -y, --yes               Skip confirmation prompts (e.g. for --overwrite)"
+            echo "  -y, --yes               Skip interactive prompts (e.g. --overwrite and staged update review)"
             echo "  --notify                Send a desktop notification via notify-send when installation completes"
             echo "  --no-deps               Skip the post-install runtime dependency check and wizard"
             echo "  -h, --help              Display this help message and exit"
@@ -273,7 +278,7 @@ if [ "$OVERWRITE_CONFIG" = "true" ]; then
     if [ "$ASSUME_YES" != "true" ]; then
         echo ""
         echo "  [!] WARNING: --overwrite will replace ALL configuration files, layouts,"
-        echo "      plugins, scripts, templates, imh, and notebooks/notes.yml in $CONFIG_DIR"
+        echo "      plugins, scripts, templates, imh, fonts, and notebooks/notes.yml in $CONFIG_DIR"
         echo "      with the installer's current defaults."
         printf "      Continue? [y/N]: "
         read -r reply || reply=""
@@ -311,12 +316,29 @@ else
 fi
 
 SYNC_TMP_FILES=""
+SYNC_TMP_NL="$(printf '\n_')"
+SYNC_TMP_NL="${SYNC_TMP_NL%_}"
 cleanup_sync_tmps() {
-    for f in $SYNC_TMP_FILES; do
-        rm -f "$f"
+    [ -n "$SYNC_TMP_FILES" ] || return 0
+    _cst_old_ifs="$IFS"
+    _cst_noglob=false
+    case "$-" in
+        *f*) _cst_noglob=true ;;
+    esac
+    set -f
+    IFS="$SYNC_TMP_NL"
+    for _cst_f in $SYNC_TMP_FILES; do
+        [ -n "$_cst_f" ] && rm -f -- "$_cst_f"
     done
+    IFS="$_cst_old_ifs"
+    if [ "$_cst_noglob" = "false" ]; then
+        set +f
+    fi
+    SYNC_TMP_FILES=""
 }
-trap cleanup_sync_tmps EXIT INT TERM
+trap cleanup_sync_tmps EXIT
+trap 'cleanup_sync_tmps; exit 130' INT
+trap 'cleanup_sync_tmps; exit 143' TERM
 
 infer_default_units() {
     _loc="${LC_ALL:-${LC_MEASUREMENT:-${LANG:-}}}"
@@ -442,14 +464,20 @@ if [ -d "$SCRIPT_DIR/locales" ]; then
     echo "  [+] Installed locales -> $CONFIG_DIR/locales"
 fi
 
-# Portable file content hash helper for script update tracking
+# Portable file content hash helper for update tracking.
+# Hashes via stdin so GNU sha256sum never prefixes '\' on backslash paths,
+# and returns non-zero on unreadable files instead of printing an empty hash.
 hash_file() {
+    [ -f "$1" ] && [ -r "$1" ] || return 1
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{print $1}'
+        _hf_out="$(sha256sum < "$1")" || return 1
+        printf '%s\n' "${_hf_out%% *}"
     elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "$1" | awk '{print $1}'
+        _hf_out="$(shasum -a 256 < "$1")" || return 1
+        printf '%s\n' "${_hf_out%% *}"
     else
-        cksum "$1" | awk '{print $1 ":" $2}'
+        _hf_out="$(cksum < "$1")" || return 1
+        printf '%s\n' "$_hf_out" | awk '{print $1 ":" $2}'
     fi
 }
 
@@ -479,7 +507,7 @@ sync_tracked_dir() {
     sync_tmp_hashes="$(mktemp "${TMPDIR:-/tmp}/bm-${sync_label_lower}-hashes.XXXXXX")"
     sync_tmp_list="$(mktemp "${TMPDIR:-/tmp}/bm-${sync_label_lower}-list.XXXXXX")"
     sync_tmp_pending="$(mktemp "${TMPDIR:-/tmp}/bm-${sync_label_lower}-pending.XXXXXX")"
-    SYNC_TMP_FILES="$sync_tmp_hashes $sync_tmp_list $sync_tmp_pending"
+    SYNC_TMP_FILES="${sync_tmp_hashes}${SYNC_TMP_NL}${sync_tmp_list}${SYNC_TMP_NL}${sync_tmp_pending}"
     (cd "$sync_src" && find . -type f | sed 's|^\./||' | sort) > "$sync_tmp_list"
 
     sync_new=0
@@ -506,7 +534,7 @@ sync_tracked_dir() {
             printf '%s %s\n' "$sync_src_hash" "$sync_rel" >> "$sync_tmp_hashes"
             sync_new=$((sync_new + 1))
         else
-            sync_dst_hash="$(hash_file "$sync_dst_file")"
+            sync_dst_hash="$(hash_file "$sync_dst_file" || true)"
             if [ "$sync_src_hash" = "$sync_dst_hash" ]; then
                 case "$sync_rel" in
                     *.sh) chmod +x "$sync_dst_file" ;;
@@ -570,6 +598,33 @@ sync_tracked_dir "Templates" "template" "--update-templates" "$SCRIPT_DIR/defaul
 sync_tracked_dir "Layouts" "layout" "--update-layouts" "$SCRIPT_DIR/defaults/layouts" "$CONFIG_DIR/layouts" "$UPDATE_LAYOUTS"
 sync_tracked_dir "Plugins" "plugin" "--update-plugins" "$SCRIPT_DIR/defaults/plugins" "$CONFIG_DIR/plugins" "$UPDATE_PLUGINS"
 sync_tracked_dir "IMH" "imh" "--update-imh" "$SCRIPT_DIR/defaults/imh" "$CONFIG_DIR/imh" "$UPDATE_IMH"
+sync_tracked_dir "Fonts" "font" "--update-fonts" "$SCRIPT_DIR/defaults/fonts" "$CONFIG_DIR/fonts" "$UPDATE_FONTS"
+
+# Register bundled fonts with fontconfig on Linux/BSD so GUI terminals
+# (Ghostty, Kitty, WezTerm, etc.) can automatically use JuliaMono and
+# JetBrainsMonoNerdFontMono as Unicode fallbacks without duplicating files.
+if [ -d "$CONFIG_DIR/fonts" ] && [ "$(uname -s 2>/dev/null || echo "Unknown")" != "Darwin" ]; then
+    USER_FONTS_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
+    USER_FONTS_LINK="$USER_FONTS_BASE/bashmenu"
+    if mkdir -p "$USER_FONTS_BASE" 2>/dev/null; then
+        if [ -L "$USER_FONTS_LINK" ]; then
+            CURRENT_FONT_TARGET="$(readlink "$USER_FONTS_LINK" 2>/dev/null || echo "")"
+            if [ "$CURRENT_FONT_TARGET" != "$CONFIG_DIR/fonts" ]; then
+                rm -f "$USER_FONTS_LINK"
+                ln -s "$CONFIG_DIR/fonts" "$USER_FONTS_LINK"
+                echo "  [+] Updated fontconfig symlink -> $USER_FONTS_LINK -> $CONFIG_DIR/fonts"
+            fi
+        elif [ ! -e "$USER_FONTS_LINK" ]; then
+            ln -s "$CONFIG_DIR/fonts" "$USER_FONTS_LINK"
+            echo "  [+] Registered bundled fonts with fontconfig -> $USER_FONTS_LINK -> $CONFIG_DIR/fonts"
+        else
+            echo "  [!] Skipping fontconfig symlink: $USER_FONTS_LINK already exists and is not a symlink"
+        fi
+        if command -v fc-cache >/dev/null 2>&1; then
+            fc-cache -f "$USER_FONTS_BASE" 2>/dev/null || true
+        fi
+    fi
+fi
 
 # Initialize user notebooks directory (real directory, not symlink)
 if [ -L "$CONFIG_DIR/notebooks" ]; then
@@ -978,7 +1033,7 @@ run_pkg_install() {
 check_and_install_dependencies() {
     DEPS_TMP="$(mktemp "${TMPDIR:-/tmp}/bashmenu-deps.XXXXXX")"
     MISSING_TMP="$(mktemp "${TMPDIR:-/tmp}/bashmenu-missing-deps.XXXXXX")"
-    SYNC_TMP_FILES="$DEPS_TMP $MISSING_TMP"
+    SYNC_TMP_FILES="${DEPS_TMP}${SYNC_TMP_NL}${MISSING_TMP}"
     discover_script_dependencies > "$DEPS_TMP"
 
     if [ ! -s "$DEPS_TMP" ]; then
@@ -1074,6 +1129,224 @@ check_and_install_dependencies() {
 if [ "$SKIP_DEPS" = "false" ] && [ "$BINARIES_ONLY" = "false" ]; then
     check_and_install_dependencies
 fi
+
+# POSIX binary-file probe: returns 0 if the file has a known binary extension
+# (case-insensitive) or contains NUL bytes in its first 8 KiB.
+is_binary_file() {
+    _ib_path="$1"
+    [ -f "$_ib_path" ] || return 1
+    _ib_lower="$(printf '%s' "$_ib_path" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+    case "$_ib_lower" in
+        *.ttf|*.otf|*.woff|*.woff2|*.png|*.jpg|*.jpeg|*.webp|*.gif|*.bmp|*.ico|*.avif|*.pdf|*.zip|*.tar|*.gz|*.xz|*.bz2|*.zst|*.7z|*.bin|*.so|*.wasm|*.db|*.sqlite|*.mp3|*.mp4)
+            return 0
+            ;;
+    esac
+    _ib_nuls="$(dd if="$_ib_path" bs=8192 count=1 2>/dev/null | LC_ALL=C tr -cd '\000' | wc -c)"
+    [ "${_ib_nuls:-0}" -gt 0 ]
+}
+
+# Interactively review staged upstream files in $CONFIG_DIR/<dir>/.updates/
+# before printing the final summary. Runs in interactive terminals when -y is
+# not set; defaults to [N]o so user files are never overwritten unprompted.
+# (Shares sync_tracked_dir's line-oriented .upstream-hashes format: filenames
+# with literal newlines are unsupported.)
+prompt_staged_updates() {
+    # Only prompt in interactive terminals when -y/--yes was not passed.
+    if [ ! -t 0 ] || [ "$ASSUME_YES" = "true" ]; then
+        return 0
+    fi
+
+    _psu_has_any=false
+    for _psu_dir in scripts templates layouts plugins imh fonts; do
+        _psu_upd="$CONFIG_DIR/$_psu_dir/.updates"
+        if [ -d "$_psu_upd" ] && [ -n "$(find "$_psu_upd" -type f 2>/dev/null | head -n 1)" ]; then
+            _psu_has_any=true
+            break
+        fi
+    done
+
+    if [ "$_psu_has_any" != "true" ]; then
+        return 0
+    fi
+
+    echo ""
+    echo "==> Staged Upstream Updates Review"
+    echo "    (Default is [N]o to keep your current copy; press 'd' to view diff -u)"
+
+    _psu_eof=false
+    _psu_fonts_updated=false
+
+    for _psu_entry in \
+        "scripts:script" \
+        "templates:template" \
+        "layouts:layout" \
+        "plugins:plugin" \
+        "imh:IMH document" \
+        "fonts:font"
+    do
+        if [ "$_psu_eof" = "true" ]; then
+            break
+        fi
+        _psu_dir="${_psu_entry%%:*}"
+        _psu_cat="${_psu_entry#*:}"
+        _psu_dst="$CONFIG_DIR/$_psu_dir"
+        _psu_upd="$_psu_dst/.updates"
+        _psu_manifest="$_psu_dst/.upstream-hashes"
+
+        [ -d "$_psu_upd" ] || continue
+
+        _psu_list="$(mktemp "${TMPDIR:-/tmp}/bm-staged-list.XXXXXX")"
+        SYNC_TMP_FILES="$_psu_list"
+        (cd -- "$_psu_upd" && find . -type f | sed 's|^\./||' | sort) > "$_psu_list"
+
+        if [ ! -s "$_psu_list" ]; then
+            rm -f "$_psu_list"
+            SYNC_TMP_FILES=""
+            continue
+        fi
+
+        while IFS= read -r _psu_rel <&3; do
+            [ -n "$_psu_rel" ] || continue
+            _psu_upd_file="$_psu_upd/$_psu_rel"
+            _psu_dst_file="$_psu_dst/$_psu_rel"
+            [ -f "$_psu_upd_file" ] || continue
+
+            if [ -d "$_psu_dst_file" ]; then
+                echo "  [!] Skipping $_psu_cat '$_psu_rel': destination '$_psu_dst_file' is a directory."
+                continue
+            fi
+
+            if [ ! -r "$_psu_upd_file" ]; then
+                echo "  [!] Skipping $_psu_cat '$_psu_rel': staged file is not readable."
+                continue
+            fi
+
+            _psu_upd_hash="$(hash_file "$_psu_upd_file" || true)"
+            if [ -z "$_psu_upd_hash" ]; then
+                echo "  [!] Skipping $_psu_cat '$_psu_rel': failed to hash staged file."
+                continue
+            fi
+
+            _psu_prev_hash=""
+            if [ -f "$_psu_manifest" ]; then
+                _psu_prev_hash="$(SYNC_REL="$_psu_rel" awk '{ sp = index($0, " "); if (sp > 0 && substr($0, sp + 1) == ENVIRON["SYNC_REL"]) { print substr($0, 1, sp - 1); exit } }' "$_psu_manifest" 2>/dev/null || true)"
+            fi
+            _psu_dst_hash=""
+            if [ -f "$_psu_dst_file" ] && [ -r "$_psu_dst_file" ]; then
+                _psu_dst_hash="$(hash_file "$_psu_dst_file" || true)"
+            fi
+
+            if [ -L "$_psu_dst_file" ]; then
+                _psu_status="existing symlink + upstream available"
+            elif [ ! -f "$_psu_dst_file" ]; then
+                _psu_status="new upstream file"
+            elif [ -z "$_psu_prev_hash" ]; then
+                _psu_status="existing local copy + upstream available"
+            elif [ -z "$_psu_dst_hash" ] || [ "$_psu_dst_hash" != "$_psu_prev_hash" ]; then
+                _psu_status="locally modified + upstream updated"
+            else
+                _psu_status="upstream updated"
+            fi
+
+            while true; do
+                printf "  [?] Install updated %s '%s' (%s)? [y/N/d]: " "$_psu_cat" "$_psu_rel" "$_psu_status"
+                if ! read -r _psu_reply; then
+                    echo ""
+                    echo "  [*] Input closed; skipping remaining staged updates."
+                    _psu_eof=true
+                    break
+                fi
+
+                case "$_psu_reply" in
+                    [dD]|[dD][iI][fF][fF])
+                        if is_binary_file "$_psu_upd_file" || { [ -f "$_psu_dst_file" ] && is_binary_file "$_psu_dst_file"; }; then
+                            echo "  [*] Binary file; diff preview unavailable."
+                        elif ! command -v diff >/dev/null 2>&1; then
+                            echo "  [*] 'diff' command not found."
+                        else
+                            _psu_diff_rc=0
+                            if [ ! -f "$_psu_dst_file" ]; then
+                                diff -u -- /dev/null "$_psu_upd_file" || _psu_diff_rc=$?
+                            else
+                                diff -u -- "$_psu_dst_file" "$_psu_upd_file" || _psu_diff_rc=$?
+                            fi
+                            if [ "$_psu_diff_rc" -gt 1 ]; then
+                                echo "  [!] 'diff -u' failed (exit code $_psu_diff_rc)."
+                            fi
+                        fi
+                        ;;
+                    [yY]|[yY][eE][sS])
+                        if [ -L "$_psu_dst_file" ]; then
+                            if [ -f "$_psu_dst_file" ] && [ -r "$_psu_dst_file" ]; then
+                                cp -f "$_psu_dst_file" "${_psu_dst_file}.bak"
+                                echo "  [*] Backed up symlink target: $_psu_rel -> ${_psu_rel}.bak"
+                            fi
+                            rm -f "$_psu_dst_file"
+                        elif [ -f "$_psu_dst_file" ]; then
+                            if [ -z "$_psu_prev_hash" ] || [ -z "$_psu_dst_hash" ] || [ "$_psu_dst_hash" != "$_psu_prev_hash" ]; then
+                                if [ -r "$_psu_dst_file" ]; then
+                                    cp -f "$_psu_dst_file" "${_psu_dst_file}.bak"
+                                    echo "  [*] Backed up modified $_psu_cat file: $_psu_rel -> ${_psu_rel}.bak"
+                                else
+                                    echo "  [!] Could not read existing '$_psu_dst_file' for backup; skipping."
+                                    break
+                                fi
+                            fi
+                        fi
+                        mkdir -p "$(dirname "$_psu_dst_file")"
+                        cp -f "$_psu_upd_file" "$_psu_dst_file"
+                        case "$_psu_rel" in
+                            *.sh) chmod +x "$_psu_dst_file" ;;
+                        esac
+
+                        _psu_tmp_hashes="$(mktemp "${TMPDIR:-/tmp}/bm-staged-hashes.XXXXXX")"
+                        SYNC_TMP_FILES="${_psu_list}${SYNC_TMP_NL}${_psu_tmp_hashes}"
+                        if [ -f "$_psu_manifest" ]; then
+                            SYNC_REL="$_psu_rel" awk '{ sp = index($0, " "); if (!(sp > 0 && substr($0, sp + 1) == ENVIRON["SYNC_REL"])) print }' "$_psu_manifest" > "$_psu_tmp_hashes"
+                        fi
+                        printf '%s %s\n' "$_psu_upd_hash" "$_psu_rel" >> "$_psu_tmp_hashes"
+                        mv -f "$_psu_tmp_hashes" "$_psu_manifest"
+                        SYNC_TMP_FILES="$_psu_list"
+
+                        rm -f "$_psu_upd_file"
+                        if [ "$_psu_dir" = "fonts" ]; then
+                            _psu_fonts_updated=true
+                        fi
+                        echo "  [+] Updated $_psu_cat file -> $_psu_dst_file"
+                        break
+                        ;;
+                    ""|[nN]|[nN][oO])
+                        echo "  [*] Kept current $_psu_cat file: $_psu_rel (staged copy remains in $_psu_upd)"
+                        break
+                        ;;
+                    *)
+                        echo "  [!] Please answer 'y' (install), 'n' (keep current), or 'd' (diff)."
+                        ;;
+                esac
+            done
+
+            if [ "$_psu_eof" = "true" ]; then
+                break
+            fi
+        done 3<"$_psu_list"
+
+        rm -f "$_psu_list"
+        SYNC_TMP_FILES=""
+
+        # Clean up any empty subdirectories inside .updates/ (and .updates/ itself if empty)
+        if [ -d "$_psu_upd" ]; then
+            find "$_psu_upd" -depth -type d -exec rmdir {} + 2>/dev/null || true
+        fi
+    done
+
+    if [ "$_psu_fonts_updated" = "true" ] && [ "$(uname -s 2>/dev/null || echo "Unknown")" != "Darwin" ]; then
+        if command -v fc-cache >/dev/null 2>&1; then
+            fc-cache -f "${XDG_DATA_HOME:-$HOME/.local/share}/fonts" 2>/dev/null || true
+        fi
+    fi
+}
+
+prompt_staged_updates
 
 echo ""
 echo "==================================================================="

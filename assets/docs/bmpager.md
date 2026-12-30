@@ -38,9 +38,11 @@ bmpager --imh assets/docs/bashmenu.md
 | `[FILES...]` | stdin | One or more files to display. |
 | `+N` | — | Jump to line number `N` on launch. |
 | `+/PATTERN` | — | Jump to first match of `PATTERN`. |
-| `-i`, `--imh`, `--markdown`, `--html` | `false` | Render input as Markdown/HTML. |
+| `-i`, `-m`, `--imh`, `--markdown`, `--html` | `false` | Render input as Markdown/HTML. |
+| `-t`, `--tty` | `false` | Print processed output to stdout and exit. |
 | `-w`, `--wrap`, `--wrap-text` | `false` | Soft-wrap lines to terminal width. |
 | `--remote-images` | `false` | Download remote `http(s)://` images. |
+| `--base-dir <DIR>` | File dir | Base directory for relative Markdown images and links. |
 | `--syntax <LANG>` | Auto | Force syntax highlighting language. |
 | `--no-syntax` | `false` | Disable syntax highlighting. |
 | `--theme <NAME>` | Active | Override theme from `bashmenu.themes`. |
@@ -55,19 +57,26 @@ bmpager --imh assets/docs/bashmenu.md
 | `--reload-cmd <CMD>` | — | Shell command used to reload content. |
 | `--local` | `false` | Load configs from current directory. |
 | `--repo` | `false` | Load configs from repository `defaults/`. |
+| `--no-config` | `false` | Ignore on-disk config and theme files. |
 | `-l`, `--locale <CODE>` | Auto | Override active display locale. |
 | `-N`, `--no-save` | `false` | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print usage information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`<version> \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 ---
 
 <a id="modes"></a>
 ## Plain Text vs. Formatted Mode
 
-`bmpager` renders files as plain text by default. Pass `-i`, `--imh`,
+`bmpager` renders files as plain text by default. Pass `-i`, `-m`, `--imh`,
 `--markdown`, or `--html` to enable formatted Markdown and HTML rendering,
-including tables, heading anchors (`<a id="...">`), and inline images.
+including tables, heading anchors (`<a id="...">`), inline images, all **25
+Unicode font tags** (`[font=<name>]` / `[ufont=<name>]` BBCode and
+`<font face="<name>">` / `font="<name>"` HTML; see
+[macros.md — Unicode Font Styles](macros.md#unicode-fonts)), and **multi-line
+Markdown table cells** using `<br>`, `<br/>`, `<br />`, or hard line breaks.
+On bare Linux TTYs without `/dev/fb0` TTF active, Unicode font tags fall back
+to plain ASCII automatically.
 
 ![Mode comparison](../images/bmpager-modes.png)
 
@@ -116,8 +125,9 @@ Protocol:
   Press `Backspace` to return to your previous position.
 - Open the viewed file in an editor (`e`) unless `--view-only` is set.
 - **Linux virtual console (TTY) mouse:** On `/dev/tty1`–`/dev/tty6`, `bmpager`
-  automatically reads mouse clicks and wheel scrolls from GPM (`/dev/gpmctl`)
-  or `/dev/input/mice` (`input` group). Set `BASHMENU_TTY_MOUSE_DISABLE=1` to
+  automatically reads mouse clicks and wheel scrolls from `evdev`
+  (`/dev/input/event*`), GPM (`/dev/gpmctl`), or `/dev/input/mice` (`input`
+  group). Set `BASHMENU_TTY_MOUSE_DISABLE=1` to
   disable TTY mouse input. See [bashmenu.md](bashmenu.md#framebuffer) for setup.
 
 ---

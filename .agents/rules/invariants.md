@@ -75,6 +75,21 @@
   `/dev/fb0` Kitty Graphics on bare Linux TTYs (with native passthrough on
   Kitty-capable terminals) while keeping `Console` mode untouched. Guard all
   Linux-only `/dev/fb0` imports with `#[cfg(target_os = "linux")]`.
+  In standalone `bm-kitty` (`kitty_fb_console.rs`/`bm_kitty.rs`):
+  (a) encode `KeyCode::Null`/`'\0'` (`Ctrl+Space` on raw TTYs) as `0x00`
+  (`\x1b\x00` with Alt) for double-tap leader passthrough;
+  (b) ignore `KeyEventKind::Release`/`Repeat` and `KeyCode::Modifier(_)` in
+  `LeaderKeyInterceptor`, and guard `Shift+PgUp`/`Shift+PgDn` with
+  `!leader.is_pending()`;
+  (c) force contrasting `Black`/`White` on `/dev/fb0` block cursor when
+  `eff_fg == eff_bg` (honoring DECTCEM `?25h`/`?25l`, hidden in scrollback);
+  (d) isolate normal vs alt-screen Kitty placements, clear on `CSI 3 J`/`RIS`,
+  and gate dirty-band flushes on `overlays.is_empty() && !prev_kitty_had_overlays`;
+  (e) after `LeaderAction::Launch`, drain `tty_mouse` + crossterm events and
+  call `terminal::ensure_terminal_sane()`;
+  (f) canonical shortcut builtins use `"{text_editor}"` (not `"{editor}"`),
+  `{help}` → `assets/docs/index.md` (`bmpager --markdown --remote-images`),
+  `{calculator}` → `bashmenu --calc`, `{clock}` → `bashmenu --clock`.
 - **Linux TTY Mouse & Touchpad:** Prefer `evdev` (`/dev/input/event*`) with
   automatic GPM cursor suppression (silent `/dev/gpmctl` with `default_mask=0`
   so two cursors never appear), falling back to GPM then `/dev/input/mice`.
@@ -104,7 +119,9 @@
     syncs `--select-path`/`--select-title`/`--title-chain`. `Add` inserts as
     first child when submenu is expanded or sibling below when collapsed (`F6`
     Import pre-selects matching radio option); `F7` Export preserves top-level
-    `icon:` under `title:` and confirms overwrites.
+    `icon:` under `title:` and confirms overwrites. Every file-backed item type
+    (including `imarkdown`/`imh`/`ihtml`) must expose `[Browse...]` in
+    `shows_action_browse()` and `File Path:` in `get_action_label_text()`.
   - `bashedit`: colocated `.<filename>.swp` (never `/tmp`), dead PID recovers,
     live PID warns + read-only, flushes every 20 edits / 2s idle / on paste,
     left-truncates long filenames in `SwapRecovery`; desktop keys (`Ctrl+A`,
@@ -128,6 +145,9 @@
   `TextInput` exempted).
   Live help/status gutter tinting must cover all outer border edges (left,
   right, bottom) to match `themeedit` preview.
+  `wrap_styled_spans()` must preserve intentional leading whitespace on line 0
+  (only trim leading spaces on wrapped continuation lines, `!lines.is_empty()`)
+  so aligned plugin output (e.g., calendars) is never shifted left.
 - **Child-Menu Parity & Arrow Navigation:** Inline submenus, linked external
   menus (`type: menu`/`{menu:...}`), and notebooks share
   `MenuView::is_child_menu_item` (excluding dividers) for both `»`/`«` chevrons
@@ -153,11 +173,11 @@
   `big_font.rs` ships 7 styles (`mini`, `thin`, `led`, `led-bold`, `block`,
   `compact`, `tall`); 3 rows (`mini`/`thin`) is the shortest legible floor
   (2-row block fonts cannot distinguish `B`/`D` or `E`/`C`).
-  `parse_section_border` accepts only a single keyword (`theme|single|double|
-  rounded|top|bottom|left|right` — space-separated values silently become
-  `None`). For multi-row auto-sized grids with fused T-junctions, nest a
-  `<table>` inside a bordered `<tbody>` with one `<tbody>` per row
-  (`border="bottom"` on non-last rows, `border="right"` on left `<td>`s).
+  `parse_section_border_str` and `padding` accept space, comma, and semicolon
+  delimiters for multi-edge and style+edge combinations (e.g.,
+  `double, top, bottom`). For multi-row auto-sized grids with fused
+  T-junctions, nest a `<table>` inside a bordered `<tbody>` with one `<tbody>`
+  per row (`border="bottom"` on non-last rows, `border="right"` on left `<td>`s).
   Built-in widgets like `<object type="clock" ... />` are not `type="plugin"`.
 - **Modals, Mouse & Components:** Handle `MouseEventKind::Down(MouseButton::Left)`
   directly; test `is_close_button_clicked` on `[X]`. Top-to-bottom,
@@ -169,14 +189,40 @@
   viewport position across Edit→Save→View; `TextInput`
   cursor matches fg; Unicode-safe editing + clipboard; toasts bottom-right
   (`▌`, dismiss on timeout/click, never run empty commands).
+  When adding or editing modal footer hints, verify all tokens fit inside
+  `window_w - 2*pad - 2` across the footer's row budget (keeping Rust width
+  constants in lockstep with `defaults/layouts/modal-*.html`) and guard with a
+  render test so trailing hints (`Esc:Cancel`) are never silently dropped.
 - **Scroll Clamping:** Clamp `ScrollDown` to `max_scroll` (and `ScrollUp` via
   `saturating_sub`) in input handlers—never accumulate unclamped scroll offsets
-  that only clamp during `render()`. Support `scrollbar="true|false"` on
+  that only clamp during `render()`. Coalesce queued mouse-scroll bursts via
+  `defer_redraw_for_queued_input` for scrollable modals (`InteractiveForm`) and
+  preserve `prev_need_redraw` on no-op boundary ticks so hammered scrolls never
+  queue invisible-row lag. Support `scrollbar="true|false"` on
   `<td id="modal-body">` (keep `ThemePickerModal` clean without a scrollbar).
 - **`[IMH]`, PTY, Syntax & Companion Tools:**
   - `[IMH]`: shared `bashmenu-core::html`, `<section>`, `<form>`/`<fieldset>`/
     `<row>`/`<col>`, `BASHMENU_FORM_JSON`, `--ui-rpc-goto`/`--ui-rpc-set-content`.
-    Full-screen `[IMH]` renders edge-to-edge with zero modal shadow.
+    Full-screen `[IMH]` renders edge-to-edge with zero modal shadow. Every YAML
+    frontmatter key is exposed as `{var:<key>}` inside that document (caller
+    overrides take precedence). Manual `Refresh` updates the modal in place
+    without dismissing or flashing it.
+  - **Markdown, BBCode & Unicode Font Parity (IMH + `bmpager`):** Coalesce
+    consecutive `pulldown_cmark` `Event::Text` fragments (via `peekable()`)
+    before scanning BBCode tags so `[` / `]` splits never break `[font=...]` or
+    color tags. Persist BBCode/font state across inline events (`<br/>`) via
+    `BbcodeParserState` (`bashmenu-tui`) and `bbcode_font_stack`/`html_font_stack`
+    (`bmpager`), resetting at every block boundary (`Paragraph`, `Heading`,
+    `Item`, `BlockQuote`, `TableCell`, `Table`, `CodeBlock`, `Rule`) so unclosed
+    tags never leak. Inside Markdown table cells, `<br>`/`<br/>`/`<br />` and
+    `HardBreak` must emit explicit `\n` multi-line breaks (sizing `nat_w` from
+    the widest logical line and trimming ASCII spaces around breaks while
+    preserving `\u{00A0}`). Support all 25 `UnicodeFont` styles in both IMH and
+    `bmpager` (BBCode + HTML `<font face="...">`/`font="..."`), keep `#anchor`
+    slugs derived from raw unstyled heading text, and rebuild `bmpager` Markdown
+    lines if `/dev/fb0` TTF init flips `unicode_fonts_enabled()`.
+  - **`{clock}` Timers:** Background countdown timers must deliver alerts
+    across all child views, modals, editors, and `bm-kitty`.
   - `StreamOutputModal` (`Interactive` PTY+VT100): answer DSR/CPR/DA/OSC
     queries (`vt_query_tail`), normalize HVP `f`->CUP `H`, optional
     `show_command: true`.
@@ -208,6 +254,9 @@
 - **Testing:** Reproduce bugs against unmodified defaults in a failing test
   first; add cross-view parity assertions. `CARGO_BIN_EXE_<bin>` tests live in
   that crate's `tests/`; cross-crate runs use `cargo ... -p <pkg> --bin <bin>`.
+  Any test mutating process-global `UNICODE_FONTS_OVERRIDE` must hold a shared
+  crate mutex (`UNICODE_TEST_LOCK`/`UNICODE_LOCK`, poisoned-safe) and restore
+  `None` via a panic-safe RAII drop guard.
 - **Docs & Scripts:** `///` doc comments <80 cols (`<https://...>`, backtick
   `[tokens]`). Keep 6 doc tiers in sync (`bashmenu-tui`, `menuedit-cli`,
   `bashedit-cli`, `bmpager-cli`, `assets/docs/*`, `assets/bashmenu.1`). Shell
@@ -219,6 +268,9 @@
   `defaults/scripts/*.sh` and `defaults/plugins/*/*.sh` to drive its interactive
   dependency wizard. Install user tools to `$HOME/.local/bin`. Wrap Markdown
   prose to <=80 cols and leave blank lines around `---` horizontal rules.
+  Keep built-in `<object>` widgets (`clock`, `banner`, `plugin`), `<widget>`,
+  and bundled plugin docs centralized in `assets/docs/widgets.md` (link from
+  `layouts.md` and `plugins-and-scripts.md` instead of duplicating).
 - **Units Standard:** All weights, measurements, and temperatures default to
   **`metric`** (`°C`, `km/h`, etc.), resolving in order:
   `CLI flag > BASHMENU_UNITS > bashmenu.yml user.units > locale inference (LC_ALL/LC_MEASUREMENT/LANG territory US/LR/MM -> imperial) > metric`.

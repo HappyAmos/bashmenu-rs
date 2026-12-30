@@ -19,6 +19,28 @@ pub enum Align {
     Right,
 }
 
+/// Vertical content alignment within a container cell or box (`valign="top|middle|bottom"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VAlign {
+    /// Flush to the top edge (default).
+    #[default]
+    Top,
+    /// Vertically centered (`middle` or `center`).
+    Middle,
+    /// Flush to the bottom edge.
+    Bottom,
+}
+
+/// Computes the vertical row offset for placing `content` rows inside `available` rows.
+pub const fn valign_offset(valign: VAlign, available: u16, content: u16) -> u16 {
+    let slack = available.saturating_sub(content);
+    match valign {
+        VAlign::Top => 0,
+        VAlign::Middle => slack / 2,
+        VAlign::Bottom => slack,
+    }
+}
+
 /// Text and layout reading direction (`dir="ltr"` / `dir="rtl"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextDir {
@@ -148,6 +170,41 @@ pub fn parse_align_value(raw: &str) -> Option<Align> {
         "start" => Some(Align::Start),
         "end" => Some(Align::End),
         _ => None,
+    }
+}
+
+/// Parses a [`VAlign`] from `valign="..."` or inline `style="vertical-align: ..."`.
+pub fn extract_html_valign(attrs: &[(String, String)]) -> Option<VAlign> {
+    if let Some(val) = html_attr(attrs, "valign") {
+        if let Some(v) = parse_valign_value(val) {
+            return Some(v);
+        }
+    }
+    if let Some(style) = html_attr(attrs, "style") {
+        for decl in style.split(';') {
+            if let Some((prop, val)) = decl.split_once(':') {
+                if prop.trim().eq_ignore_ascii_case("vertical-align") {
+                    if let Some(v) = parse_valign_value(val) {
+                        return Some(v);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Parses a single vertical alignment keyword (`top`, `middle`, `center`, `bottom`).
+pub fn parse_valign_value(raw: &str) -> Option<VAlign> {
+    let s = raw.trim();
+    if s.eq_ignore_ascii_case("top") {
+        Some(VAlign::Top)
+    } else if s.eq_ignore_ascii_case("middle") || s.eq_ignore_ascii_case("center") {
+        Some(VAlign::Middle)
+    } else if s.eq_ignore_ascii_case("bottom") {
+        Some(VAlign::Bottom)
+    } else {
+        None
     }
 }
 
@@ -519,5 +576,29 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn test_valign_parsing_and_offset() {
+        assert_eq!(parse_valign_value("top"), Some(VAlign::Top));
+        assert_eq!(parse_valign_value("MIDDLE"), Some(VAlign::Middle));
+        assert_eq!(parse_valign_value(" center "), Some(VAlign::Middle));
+        assert_eq!(parse_valign_value("Bottom"), Some(VAlign::Bottom));
+        assert_eq!(parse_valign_value("invalid"), None);
+
+        let attr_valign = vec![("valign".to_string(), "bottom".to_string())];
+        assert_eq!(extract_html_valign(&attr_valign), Some(VAlign::Bottom));
+        let style_valign = vec![(
+            "style".to_string(),
+            "color: red; vertical-align: middle".to_string(),
+        )];
+        assert_eq!(extract_html_valign(&style_valign), Some(VAlign::Middle));
+
+        assert_eq!(valign_offset(VAlign::Top, 10, 4), 0);
+        assert_eq!(valign_offset(VAlign::Middle, 10, 4), 3);
+        assert_eq!(valign_offset(VAlign::Bottom, 10, 4), 6);
+        // Saturates cleanly when content exceeds available rows
+        assert_eq!(valign_offset(VAlign::Middle, 3, 10), 0);
+        assert_eq!(valign_offset(VAlign::Bottom, 3, 10), 0);
     }
 }

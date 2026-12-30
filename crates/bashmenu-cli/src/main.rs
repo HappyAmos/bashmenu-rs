@@ -28,18 +28,20 @@ use bashmenu_core::{
     get_note_by_title, interpolate_placeholders, load_config, load_menu, load_notebook,
     load_shortcuts, load_themes, markdown_reference_text, merge_note_content, rename_note,
     resolve_notebook_path, resolve_shortcuts_path, save_config, save_notebook, t, BashMenuConfig,
-    ConfirmAction, ExecutionMode, MacroContext, MenuItem, MenuItemType, MenuSchema, NoteItem,
-    NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification, ToastSeverity,
+    ConfirmAction, DateTimePickerKind, ExecutionMode, MacroContext, MenuItem, MenuItemType,
+    MenuSchema, NoteItem, NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification,
+    ToastSeverity,
 };
 use bashmenu_tui::{
     install_panic_hook, is_framebuffer_available, CalculatorAction, CalculatorModal, ClockAction,
-    ClockModal, ClockRuntimeState, ColorTier, ConfirmChoice, ConfirmModal, FilePickerModal,
-    FramebufferDevice, HelpModal, InputModal, MenuAction, MenuView, MessageModal, ModalAnimation,
-    MouseConfigAction, MouseConfigModal, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
-    NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, ResolvedThemeStyles,
-    ShortcutDispatchResult, ShortcutDispatcher, StreamOutputAction, StreamOutputModal,
-    TerminalGuard, ThemeActivity, ThemePickerModal, ToastRack, ToggleChoice, ToggleModal,
-    TransitionEffect, TransitionSpeed, TtyMouseConfig,
+    ClockModal, ClockRuntimeState, ColorTier, ConfirmChoice, ConfirmModal, DatePickerModal,
+    DateTimePickerAction, DateTimePickerModal, FilePickerModal, FirstWeekday, FramebufferDevice,
+    HelpModal, InputModal, MenuAction, MenuView, MessageModal, ModalAnimation, MouseConfigAction,
+    MouseConfigModal, NoteConflictChoice, NoteConflictModal, NoteEditorAction, NoteEditorModal,
+    NoteViewerAction, NoteViewerModal, RadioModal, ResolvedThemeStyles, ShortcutDispatchResult,
+    ShortcutDispatcher, StreamOutputAction, StreamOutputModal, TerminalGuard, ThemeActivity,
+    ThemePickerModal, TimePickerModal, ToastRack, ToggleChoice, ToggleModal, TransitionEffect,
+    TransitionSpeed, TtyMouseConfig,
 };
 use clap::Parser;
 use crossterm::event::{Event, KeyCode};
@@ -331,6 +333,10 @@ struct Cli {
     #[arg(long = "update-imh")]
     update_imh: bool,
 
+    /// With --update: install updated upstream bundled fonts into ~/.config/bashmenu/fonts (saves .bak for modified copies)
+    #[arg(long = "update-fonts")]
+    update_fonts: bool,
+
     /// With --update: force pre-built binary update even if a git-clone install is detected
     #[arg(long = "force-binary")]
     force_binary: bool,
@@ -342,6 +348,71 @@ struct Cli {
     /// Launch the built-in popup Clock / Stopwatch / Countdown Timer directly
     #[arg(long = "clock")]
     clock: bool,
+
+    /// Launch the modular Date Picker directly and print the selected date (`YYYY-MM-DD`) to stdout
+    #[arg(
+        long = "date-picker",
+        conflicts_with_all = ["time_picker", "datetime_picker", "calc", "clock", "imarkdown", "imh", "export", "import", "update"]
+    )]
+    date_picker: bool,
+
+    /// Launch the modular Time Picker directly and print the selected time to stdout
+    #[arg(
+        long = "time-picker",
+        conflicts_with_all = ["date_picker", "datetime_picker", "calc", "clock", "imarkdown", "imh", "export", "import", "update"]
+    )]
+    time_picker: bool,
+
+    /// Launch the modular Date & Time Picker directly and print the selection to stdout
+    #[arg(
+        long = "datetime-picker",
+        conflicts_with_all = ["date_picker", "time_picker", "calc", "clock", "imarkdown", "imh", "export", "import", "update"]
+    )]
+    datetime_picker: bool,
+
+    /// Use 24-hour format initially in `--time-picker` / `--datetime-picker` (default: 12-hour AM/PM)
+    #[arg(long = "24h")]
+    picker_24h: bool,
+
+    /// Show seconds column initially in `--time-picker` / `--datetime-picker`
+    #[arg(long = "seconds")]
+    picker_seconds: bool,
+
+    /// Start calendar weeks on Monday in `--date-picker` / `--datetime-picker` (default: Sunday)
+    #[arg(long = "monday-first")]
+    picker_monday_first: bool,
+
+    /// Fill leading/trailing calendar slots with dimmed adjacent-month dates in `--date-picker` / `--datetime-picker` (default: enabled)
+    #[arg(long = "adjacent-days", conflicts_with = "picker_no_adjacent_days")]
+    picker_adjacent_days: bool,
+
+    /// Leave leading/trailing calendar slots blank in `--date-picker` / `--datetime-picker`
+    #[arg(long = "no-adjacent-days", conflicts_with = "picker_adjacent_days")]
+    picker_no_adjacent_days: bool,
+
+    /// Run a command with an animated loading spinner on stderr and exit with its status code
+    #[arg(
+        long = "spinner",
+        value_name = "LABEL",
+        conflicts_with_all = ["date_picker", "time_picker", "datetime_picker", "calc", "clock", "imarkdown", "imh", "export", "import", "update"]
+    )]
+    spinner: Option<String>,
+
+    /// Spinner animation style for `--spinner` (braille, dots, arc, quarter, bounce, blocks, clock, moon, ascii)
+    #[arg(long = "style", value_name = "STYLE", requires = "spinner")]
+    spinner_style: Option<String>,
+
+    /// Optional message printed to stderr when `--spinner` command exits with status 0
+    #[arg(long = "success", value_name = "TEXT", requires = "spinner")]
+    spinner_success: Option<String>,
+
+    /// Optional message printed to stderr when `--spinner` command exits with a non-zero status
+    #[arg(long = "fail", value_name = "TEXT", requires = "spinner")]
+    spinner_fail: Option<String>,
+
+    /// Command and arguments to execute under `--spinner` (pass after `--`)
+    #[arg(last = true, value_name = "CMD", requires = "spinner")]
+    spinner_cmd: Vec<String>,
 }
 
 /// Detected installation provenance recorded by `install.sh` in `.install-meta`.
@@ -396,6 +467,7 @@ fn build_get_sh_args(
     update_plugins: bool,
     update_templates: bool,
     update_imh: bool,
+    update_fonts: bool,
     yes: bool,
 ) -> Vec<String> {
     let mut args = Vec::new();
@@ -430,6 +502,9 @@ fn build_get_sh_args(
     }
     if update_imh {
         args.push("--update-imh".to_string());
+    }
+    if update_fonts {
+        args.push("--update-fonts".to_string());
     }
     if yes {
         args.push("-y".to_string());
@@ -525,6 +600,9 @@ fn run_self_update(cli: &Cli) -> Result<()> {
             if cli.update_imh {
                 install_args.push("--update-imh");
             }
+            if cli.update_fonts {
+                install_args.push("--update-fonts");
+            }
             if cli.yes {
                 install_args.push("-y");
             }
@@ -596,6 +674,7 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         cli.update_plugins,
         cli.update_templates,
         cli.update_imh,
+        cli.update_fonts,
         cli.yes,
     );
     let status = std::process::Command::new("sh")
@@ -609,6 +688,314 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         std::process::exit(exit_status.code().unwrap_or(1));
     }
     Ok(())
+}
+
+/// Resolves the effective [`bashmenu_tui::SpinnerStyle`] with precedence:
+/// CLI `--style` > active `theme.spinner_style` > `settings.spinner_style` > `Braille`.
+///
+/// Returns `Err(bad_name)` only when an explicit CLI `--style` is invalid.
+fn resolve_spinner_style(
+    cli_style: Option<&str>,
+    config: &BashMenuConfig,
+    themes: &std::collections::HashMap<String, bashmenu_core::Theme>,
+) -> std::result::Result<bashmenu_tui::SpinnerStyle, String> {
+    if let Some(raw) = cli_style {
+        return bashmenu_tui::SpinnerStyle::parse(raw).ok_or_else(|| raw.to_string());
+    }
+    if let Some(theme) = themes.get(&config.theme) {
+        if let Some(ref ts) = theme.spinner_style {
+            if let Some(parsed) = bashmenu_tui::SpinnerStyle::parse(ts) {
+                return Ok(parsed);
+            }
+        }
+    }
+    Ok(bashmenu_tui::SpinnerStyle::parse_or_default(
+        config.settings.spinner_style.as_deref(),
+    ))
+}
+
+/// Signal number recorded by [`spinner_signal_handler`] (`0` = none).
+#[cfg(unix)]
+static SPINNER_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Async-signal-safe handler for `SIGINT`, `SIGTERM`, and `SIGHUP` during
+/// standalone `--spinner` execution. Only performs an atomic store.
+#[cfg(unix)]
+extern "C" fn spinner_signal_handler(sig: libc::c_int) {
+    let _ = SPINNER_SIGNAL.compare_exchange(
+        0,
+        sig,
+        std::sync::atomic::Ordering::SeqCst,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+}
+
+/// RAII guard installing POSIX `sigaction` handlers for `SIGINT`, `SIGTERM`,
+/// and `SIGHUP` (skipping any signal already set to `SIG_IGN`) and restoring
+/// the original dispositions on drop.
+#[cfg(unix)]
+struct SpinnerSignalGuard {
+    saved: [(libc::c_int, Option<libc::sigaction>); 3],
+}
+
+#[cfg(unix)]
+impl SpinnerSignalGuard {
+    /// Installs handlers for `SIGINT`, `SIGTERM`, and `SIGHUP`.
+    fn install() -> Self {
+        SPINNER_SIGNAL.store(0, std::sync::atomic::Ordering::SeqCst);
+        let signals = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+        let mut saved = [
+            (libc::SIGINT, None),
+            (libc::SIGTERM, None),
+            (libc::SIGHUP, None),
+        ];
+        for (slot, &sig) in saved.iter_mut().zip(signals.iter()) {
+            // SAFETY: `zeroed()` is valid for C `sigaction`; we inspect `old`
+            // and install only an async-signal-safe `extern "C"` handler.
+            unsafe {
+                let mut old: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(sig, std::ptr::null(), &mut old) != 0 {
+                    continue;
+                }
+                if old.sa_sigaction == libc::SIG_IGN {
+                    continue;
+                }
+                let mut new: libc::sigaction = std::mem::zeroed();
+                new.sa_sigaction = spinner_signal_handler as *const () as usize;
+                libc::sigemptyset(&mut new.sa_mask);
+                new.sa_flags = 0;
+                if libc::sigaction(sig, &new, std::ptr::null_mut()) == 0 {
+                    slot.1 = Some(old);
+                }
+            }
+        }
+        Self { saved }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SpinnerSignalGuard {
+    fn drop(&mut self) {
+        for &(sig, ref old_opt) in &self.saved {
+            if let Some(old) = old_opt {
+                // SAFETY: Restoring a previously captured valid `sigaction`.
+                unsafe {
+                    let _ = libc::sigaction(sig, old, std::ptr::null_mut());
+                }
+            }
+        }
+    }
+}
+
+/// RAII guard that hides the terminal cursor on stderr during spinner playback
+/// and unconditionally clears the line and restores the cursor on drop.
+struct SpinnerStderrGuard;
+
+impl SpinnerStderrGuard {
+    /// Hides the terminal cursor on stderr until dropped.
+    fn enter() -> Self {
+        use std::io::Write;
+        let mut err = std::io::stderr();
+        let _ = write!(err, "\x1b[?25l");
+        let _ = err.flush();
+        Self
+    }
+}
+
+impl Drop for SpinnerStderrGuard {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let mut err = std::io::stderr();
+        let _ = write!(err, "\r\x1b[2K\x1b[?25h");
+        let _ = err.flush();
+    }
+}
+
+/// Converts a child [`std::process::ExitStatus`] into a POSIX-style exit code
+/// (`128 + signal` when terminated by a Unix signal, `1` fallback).
+fn exit_status_to_code(status: std::process::ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return 128 + sig;
+        }
+    }
+    1
+}
+
+/// Sanitizes a spinner label to a single line so `\r\x1b[2K` always clears it.
+fn sanitize_spinner_label(label: &str) -> String {
+    label.replace(['\r', '\n'], " ").trim().to_string()
+}
+
+/// Executes `bm --spinner <LABEL> [--style ...] [--success ...] [--fail ...] -- <CMD...>`.
+///
+/// Animates on `stderr` when attached to a TTY (silent passthrough when piped).
+/// Child `stderr` is inherited so interactive prompts remain functional; commands
+/// that emit concurrent `stderr` lines may interleave with the spinner line.
+#[allow(clippy::too_many_arguments)]
+fn run_standalone_spinner(
+    label: &str,
+    cli_style: Option<&str>,
+    success_msg: Option<&str>,
+    fail_msg: Option<&str>,
+    cmd: &[String],
+    config: &BashMenuConfig,
+    themes: &std::collections::HashMap<String, bashmenu_core::Theme>,
+) -> i32 {
+    use std::io::{IsTerminal, Write};
+
+    if cmd.is_empty() {
+        eprintln!(
+            "Error: --spinner requires a command after '--' (e.g. bashmenu --spinner \"Working...\" -- sleep 2)"
+        );
+        return 2;
+    }
+
+    let style = match resolve_spinner_style(cli_style, config, themes) {
+        Ok(s) => s,
+        Err(bad) => {
+            eprintln!(
+                "Error: unknown spinner style '{}' (valid styles: {})",
+                bad,
+                bashmenu_tui::SpinnerStyle::VALID_NAMES.join(", ")
+            );
+            return 2;
+        }
+    };
+
+    let is_tty = std::io::stderr().is_terminal();
+    let unicode_ok = bashmenu_tui::unicode_fonts_enabled();
+    let clean_label = sanitize_spinner_label(label);
+
+    // Install Unix signal handlers BEFORE spawning the child so SIGINT/SIGTERM/
+    // SIGHUP can never race past spawn and leave the cursor hidden.
+    #[cfg(unix)]
+    let _sig_guard = if is_tty {
+        Some(SpinnerSignalGuard::install())
+    } else {
+        None
+    };
+
+    let mut child = match std::process::Command::new(&cmd[0]).args(&cmd[1..]).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error: failed to execute '{}': {}", cmd[0], e);
+            return match e.kind() {
+                std::io::ErrorKind::NotFound => 127,
+                std::io::ErrorKind::PermissionDenied => 126,
+                _ => 1,
+            };
+        }
+    };
+
+    let status = if !is_tty {
+        match child.wait() {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("Error: failed waiting for '{}': {}", cmd[0], e);
+                return 1;
+            }
+        }
+    } else {
+        // Fast-path check before hiding the cursor to avoid flicker on instant commands.
+        match child.try_wait() {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                let _stderr_guard = SpinnerStderrGuard::enter();
+                let spinner = bashmenu_tui::Spinner::new(style, clean_label.as_str());
+                let poll_step = style.tick_interval().min(Duration::from_millis(25));
+                let mut last_frame: Option<&str> = None;
+
+                loop {
+                    let frame = spinner.frame_with_unicode(unicode_ok);
+                    if last_frame != Some(frame) {
+                        let mut err = std::io::stderr();
+                        if clean_label.is_empty() {
+                            let _ = write!(err, "\r\x1b[2K{}", frame);
+                        } else {
+                            let _ = write!(err, "\r\x1b[2K{} {}", frame, clean_label);
+                        }
+                        let _ = err.flush();
+                        last_frame = Some(frame);
+                    }
+
+                    match child.try_wait() {
+                        Ok(Some(s)) => break s,
+                        Ok(None) => {}
+                        Err(e) => {
+                            drop(_stderr_guard);
+                            eprintln!("Error: failed waiting for '{}': {}", cmd[0], e);
+                            return 1;
+                        }
+                    }
+
+                    #[cfg(unix)]
+                    {
+                        let sig = SPINNER_SIGNAL.load(std::sync::atomic::Ordering::SeqCst);
+                        if sig != 0 {
+                            // Forward signal and allow a 1s grace period for child cleanup
+                            // traps before escalating to SIGKILL.
+                            let pid = child.id() as libc::pid_t;
+                            if pid > 0 {
+                                // SAFETY: `pid` is our live child process; `sig` is SIGINT/SIGTERM/SIGHUP.
+                                unsafe {
+                                    let _ = libc::kill(pid, sig);
+                                }
+                            }
+                            let deadline = Instant::now() + Duration::from_secs(1);
+                            let mut exited = false;
+                            while Instant::now() < deadline {
+                                if let Ok(Some(_)) = child.try_wait() {
+                                    exited = true;
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(25));
+                            }
+                            if !exited {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                            }
+                            drop(_stderr_guard);
+                            return 128 + sig;
+                        }
+                    }
+
+                    std::thread::sleep(poll_step);
+                }
+            }
+            Err(e) => {
+                eprintln!("Error: failed waiting for '{}': {}", cmd[0], e);
+                return 1;
+            }
+        }
+    };
+
+    let code = exit_status_to_code(status);
+    if is_tty {
+        if status.success() {
+            if let Some(msg) = success_msg {
+                let prefix = if unicode_ok { "✓" } else { "[+]" };
+                if msg.is_empty() {
+                    eprintln!("{}", prefix);
+                } else {
+                    eprintln!("{} {}", prefix, msg);
+                }
+            }
+        } else if let Some(msg) = fail_msg {
+            let prefix = if unicode_ok { "✗" } else { "[!]" };
+            if msg.is_empty() {
+                eprintln!("{}", prefix);
+            } else {
+                eprintln!("{} {}", prefix, msg);
+            }
+        }
+    }
+    code
 }
 
 /// Navigation action executed once a suspended interactive Markdown script completes.
@@ -625,6 +1012,74 @@ enum PostScriptNav {
     NextPage,
     /// Jump to a named `{page: id="..."}` page (or remain if not found).
     GoToPage(String),
+}
+
+/// Tracks whether an `[IMH]` reserved script is running in the background while
+/// `ActiveModal::InteractiveForm` remains visible on screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ImhInPlaceRunMode {
+    /// No in-place background script is running.
+    None,
+    /// Periodic frontmatter `refresh:` tick (blocks interactive popups & page jumps).
+    AutoRefresh,
+    /// User-triggered `type="action"` (`RunInPlace`) button running without hiding the modal.
+    ManualAction { block_id: String },
+}
+
+impl ImhInPlaceRunMode {
+    fn is_active(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    fn is_auto_refresh(&self) -> bool {
+        matches!(self, Self::AutoRefresh)
+    }
+}
+
+/// Arms the scoped background countdown timer alarm guard on the currently
+/// active [`bashmenu_tui::ClockRuntimeState`] (whether stored in
+/// `clock_runtime` or currently open inside `ActiveModal::Clock`) for the
+/// duration of a blocking child process or `/dev/fb0` console command.
+fn arm_clock_alarm_for_child<'a>(
+    active_modal: &'a mut ActiveModal,
+    clock_runtime: &'a mut bashmenu_tui::ClockRuntimeState,
+) -> bashmenu_tui::BackgroundTimerAlarmGuard<'a> {
+    let state = match active_modal {
+        ActiveModal::Clock(m) => &mut m.state,
+        _ => clock_runtime,
+    };
+    state.arm_background_alarm(t!("clock.title"), t!("clock.timer_done"))
+}
+
+/// Lazily parks the visible `ActiveModal::InteractiveForm` into `suspended_interactive_form`
+/// when an in-place `ManualAction` script requests an interactive `RpcParam` or `RpcMessage`.
+fn suspend_in_place_manual_action(
+    imh_in_place_run: &mut ImhInPlaceRunMode,
+    active_modal: &mut ActiveModal,
+    suspended_interactive_form: &mut Option<SuspendedInteractiveForm>,
+) {
+    if let ImhInPlaceRunMode::ManualAction { block_id } =
+        std::mem::replace(imh_in_place_run, ImhInPlaceRunMode::None)
+    {
+        if let ActiveModal::InteractiveForm {
+            modal,
+            reserved_scripts,
+            frontmatter,
+            fallback_title,
+        } = std::mem::replace(active_modal, ActiveModal::None)
+        {
+            *suspended_interactive_form = Some(SuspendedInteractiveForm {
+                modal,
+                reserved_scripts,
+                frontmatter,
+                fallback_title,
+                post_nav: PostScriptNav::StayOnPage,
+                running_block_id: Some(block_id),
+                is_auto_run: false,
+                pending_runs: std::collections::VecDeque::new(),
+            });
+        }
+    }
 }
 
 /// State preserved while an interactive Markdown form's reserved script runs.
@@ -700,9 +1155,7 @@ fn build_interactive_form_modal(
     bashmenu_tui::InteractiveMarkdownModal,
     std::collections::HashMap<String, bashmenu_core::ScriptBlock>,
 ) {
-    let body_vars = bashmenu_core::extract_imh_body_vars(body);
-    let doc_vars = bashmenu_core::resolve_imh_vars(&fm.vars, &body_vars, caller_vars);
-    fm.vars = doc_vars.clone();
+    let doc_vars = bashmenu_core::resolve_frontmatter_and_vars(fm, body, caller_vars, safe_ctx);
 
     let expand_static = |raw: &str| -> String {
         bashmenu_core::interpolate_placeholders_with_doc_vars(raw, safe_ctx, &doc_vars)
@@ -710,8 +1163,7 @@ fn build_interactive_form_modal(
 
     let form_title = fm
         .title
-        .as_deref()
-        .map(expand_static)
+        .clone()
         .unwrap_or_else(|| fallback_title.to_string());
     let doc = bashmenu_core::parse_interactive_markdown_doc_with_vars(body, &doc_vars);
     fn interpolate_form_block(
@@ -784,6 +1236,18 @@ fn build_interactive_form_modal(
                 }
                 bashmenu_core::MarkdownFormBlock::Run { id, args }
             }
+            bashmenu_core::MarkdownFormBlock::AlignedGroup {
+                align,
+                dir,
+                children,
+            } => bashmenu_core::MarkdownFormBlock::AlignedGroup {
+                align,
+                dir,
+                children: children
+                    .into_iter()
+                    .map(|c| interpolate_form_block(c, safe_ctx, doc_vars))
+                    .collect(),
+            },
             bashmenu_core::MarkdownFormBlock::Fieldset {
                 legend,
                 align,
@@ -801,16 +1265,22 @@ fn build_interactive_form_modal(
             bashmenu_core::MarkdownFormBlock::Row {
                 gap,
                 stack_below,
+                align,
+                valign,
                 dir,
                 cols,
             } => bashmenu_core::MarkdownFormBlock::Row {
                 gap,
                 stack_below,
+                align,
+                valign,
                 dir,
                 cols: cols
                     .into_iter()
                     .map(|col| bashmenu_core::ColumnBlock {
                         width: col.width,
+                        align: col.align,
+                        valign: col.valign,
                         children: col
                             .children
                             .into_iter()
@@ -1018,6 +1488,12 @@ enum ActiveModal {
     StreamOutput(StreamOutputModal),
     /// Concurrent editing conflict resolution modal.
     NoteConflict(NoteConflictModal),
+    /// Modular Date Picker modal (`None` = standalone CLI, `Some(item)` = `.mnu` macro).
+    DatePicker(Option<Box<bashmenu_core::MenuItem>>, DatePickerModal),
+    /// Modular Time Picker modal (`None` = standalone CLI, `Some(item)` = `.mnu` macro).
+    TimePicker(Option<Box<bashmenu_core::MenuItem>>, TimePickerModal),
+    /// Modular Date & Time Picker modal (`None` = standalone CLI, `Some(item)` = `.mnu` macro).
+    DateTimePicker(Option<Box<bashmenu_core::MenuItem>>, DateTimePickerModal),
 }
 
 impl ActiveModal {
@@ -1033,6 +1509,9 @@ impl ActiveModal {
             ActiveModal::MouseConfig(m) => return Some(m.dialog_rect(area)),
             ActiveModal::Calculator(m) => return Some(m.dialog_rect(area)),
             ActiveModal::Clock(m) => return Some(m.dialog_rect(area)),
+            ActiveModal::DatePicker(_, m) => return Some(m.dialog_rect(area)),
+            ActiveModal::TimePicker(_, m) => return Some(m.dialog_rect(area)),
+            ActiveModal::DateTimePicker(_, m) => return Some(m.dialog_rect(area)),
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -1198,9 +1677,6 @@ fn main() -> Result<()> {
     if let Some(code) = ui_rpc::maybe_run_ui_rpc_client(&raw_args) {
         std::process::exit(code);
     }
-
-    // 1. Terminal Panic Recovery Hook Invariant
-    install_panic_hook();
 
     bashmenu_core::preinit_locale_from_args(true);
     let matches = build_cli_command().get_matches();
@@ -1370,6 +1846,40 @@ fn main() -> Result<()> {
     if let Some(t) = cli.theme {
         config.theme = t;
     }
+
+    // Fast-path standalone `--spinner` mode (avoids loading menus/shortcuts and
+    // avoids installing the TUI stdout panic hook before headless execution).
+    if let Some(ref label) = cli.spinner {
+        let spinner_themes = if cli.no_config || cli.spinner_style.is_some() {
+            Default::default()
+        } else {
+            let tpath = if let Some(ref rdir) = repo_dir {
+                rdir.join("defaults/bashmenu.themes")
+            } else if cli.local {
+                PathBuf::from("./bashmenu.themes")
+            } else {
+                bashmenu_core::get_user_config_dir().join("bashmenu.themes")
+            };
+            if tpath.exists() {
+                load_themes(&tpath).unwrap_or_default()
+            } else {
+                Default::default()
+            }
+        };
+        let code = run_standalone_spinner(
+            label,
+            cli.spinner_style.as_deref(),
+            cli.spinner_success.as_deref(),
+            cli.spinner_fail.as_deref(),
+            &cli.spinner_cmd,
+            &config,
+            &spinner_themes,
+        );
+        std::process::exit(code);
+    }
+
+    // 1. Terminal Panic Recovery Hook Invariant (installed before any TUI / raw mode)
+    install_panic_hook();
 
     let menu_path = if cli.no_config && cli.menu.is_none() {
         PathBuf::new()
@@ -1574,22 +2084,32 @@ fn main() -> Result<()> {
             .unwrap_or_default()
     };
 
+    let standalone_picker = cli.date_picker || cli.time_picker || cli.datetime_picker;
+    let standalone_imarkdown = cli.imarkdown.is_some();
+
     // 5. Initialize Plugin Engine (driven by HTML <object type="plugin" /> fragments; settings.plugins is ignored)
     let (plugin_tx, plugin_rx) = mpsc::channel();
     let plugin_engine = PluginEngine::new().with_sender(plugin_tx);
-    plugin_engine.trigger_html_plugins(
-        &config,
-        &make_macro_ctx!(&config),
-        &initial_layout.plugin_commands(Some(&styles.widget_plugins)),
-        false,
-    );
+    if !standalone_picker && !standalone_imarkdown {
+        plugin_engine.trigger_html_plugins(
+            &config,
+            &make_macro_ctx!(&config),
+            &initial_layout.plugin_commands(Some(&styles.widget_plugins)),
+            false,
+        );
+    }
 
-    // 6. Initialize Terminal Guard
+    // 6. Initialize Terminal Guard (use /dev/tty or stderr in standalone picker mode so stdout stays clean)
     if let Some(ref mut fb) = fb_device {
         fb.set_image_mode(use_fb_image_mode);
     }
 
-    let mut guard = TerminalGuard::init_with_framebuffer(fb_device)?;
+    let mut guard = if standalone_picker {
+        TerminalGuard::init_on_tty_with_framebuffer(fb_device)?
+    } else {
+        TerminalGuard::init_with_framebuffer(fb_device)?
+    };
+    let mut cached_base_gutter = status_gutter.clone();
     let mut menu_view = MenuView::new(menu, styles.clone(), use_nerd, status_gutter)
         .with_layout(initial_layout)
         .with_config(config.clone())
@@ -1606,6 +2126,13 @@ fn main() -> Result<()> {
     apply_menu_display_flags(&mut menu_view, &config, active_theme);
     let mut clock_runtime = ClockRuntimeState::default();
     let mut last_clock_second: u32 = 99;
+    let mut standalone_picker_output: Option<String> = None;
+    let mut standalone_picker_cancelled = false;
+    let first_weekday = if cli.picker_monday_first {
+        FirstWeekday::Monday
+    } else {
+        FirstWeekday::Sunday
+    };
     let mut active_modal = if cli.calc {
         ActiveModal::Calculator(
             CalculatorModal::new(t!("calculator.title")).with_footer(t!("calculator.footer")),
@@ -1615,17 +2142,41 @@ fn main() -> Result<()> {
             ClockModal::new(t!("clock.title"), std::mem::take(&mut clock_runtime))
                 .with_footer(t!("clock.footer")),
         )
+    } else if cli.date_picker {
+        ActiveModal::DatePicker(
+            None,
+            DatePickerModal::new("Select Date")
+                .with_first_weekday(first_weekday)
+                .with_adjacent_days(!cli.picker_no_adjacent_days),
+        )
+    } else if cli.time_picker {
+        ActiveModal::TimePicker(
+            None,
+            TimePickerModal::new("Select Time")
+                .with_24h(cli.picker_24h)
+                .with_seconds(cli.picker_seconds),
+        )
+    } else if cli.datetime_picker {
+        ActiveModal::DateTimePicker(
+            None,
+            DateTimePickerModal::new("Select Date & Time")
+                .with_first_weekday(first_weekday)
+                .with_adjacent_days(!cli.picker_no_adjacent_days)
+                .with_24h(cli.picker_24h)
+                .with_seconds(cli.picker_seconds),
+        )
     } else {
         ActiveModal::None
     };
     let mut active_interactive_md: Option<ui_rpc::InteractiveMdSession> = None;
     let mut active_interactive_allow_commands = false;
     let mut suspended_interactive_form: Option<SuspendedInteractiveForm> = None;
-    let mut imh_background_refresh = false;
+    let mut imh_in_place_run = ImhInPlaceRunMode::None;
     let mut last_imh_auto_refresh: Option<Instant> = None;
     let mut pending_action: Option<MenuAction> = None;
     let mut last_plugin_check = Instant::now();
     let mut last_marquee_tick = Instant::now();
+    let mut last_spinner_tick = Instant::now();
     let mut last_interaction = Instant::now();
     let mut toast_rack = ToastRack::new();
     if let Some(err_msg) = startup_config_err {
@@ -1700,28 +2251,9 @@ fn main() -> Result<()> {
         let safe_ctx = init_ctx.clone().with_allow_command_macros(allow_cmds);
         let caller_vars = parse_cli_imh_vars(&cli.imh_vars);
 
-        if bashmenu_core::has_interactive_markdown_form(body) {
-            let (form_modal, reserved_scripts) = build_interactive_form_modal(
-                body,
-                &mut fm,
-                &fallback_title,
-                &safe_ctx,
-                &caller_vars,
-            );
-            activate_or_run_form_page(
-                Box::new(form_modal),
-                reserved_scripts,
-                fm,
-                fallback_title,
-                std::collections::VecDeque::new(),
-                &mut active_modal,
-                &mut active_interactive_md,
-                &mut suspended_interactive_form,
-                &mut toast_rack,
-            );
-        } else if fm.interactive {
-            let body_vars = bashmenu_core::extract_imh_body_vars(body);
-            fm.vars = bashmenu_core::resolve_imh_vars(&fm.vars, &body_vars, &caller_vars);
+        if fm.interactive && bashmenu_core::has_unnamed_inline_scripts(body) {
+            let _doc_vars =
+                bashmenu_core::resolve_frontmatter_and_vars(&mut fm, body, &caller_vars, &safe_ctx);
             match ui_rpc::spawn_interactive_markdown(
                 fm,
                 fallback_title,
@@ -1739,23 +2271,27 @@ fn main() -> Result<()> {
                 }
             }
         } else {
-            let body_vars = bashmenu_core::extract_imh_body_vars(body);
-            let doc_vars = bashmenu_core::resolve_imh_vars(&fm.vars, &body_vars, &caller_vars);
-            let form_title = fm
-                .title
-                .as_deref()
-                .map(|t| {
-                    bashmenu_core::interpolate_placeholders_with_doc_vars(t, &safe_ctx, &doc_vars)
-                })
-                .unwrap_or_else(|| fallback_title.clone());
-            let cleaned_body = bashmenu_core::strip_imh_body_wrapper_tags(body);
-            let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
-                &cleaned_body,
+            let (form_modal, mut reserved_scripts) = build_interactive_form_modal(
+                body,
+                &mut fm,
+                &fallback_title,
                 &safe_ctx,
-                &doc_vars,
+                &caller_vars,
             );
-            active_modal = ActiveModal::Message(
-                MessageModal::new(form_title, rendered_body).with_dimensions(fm.width, fm.height),
+            if !fm.interactive {
+                reserved_scripts.clear();
+                fm.refresh = None;
+            }
+            activate_or_run_form_page(
+                Box::new(form_modal),
+                reserved_scripts,
+                fm,
+                fallback_title,
+                std::collections::VecDeque::new(),
+                &mut active_modal,
+                &mut active_interactive_md,
+                &mut suspended_interactive_form,
+                &mut toast_rack,
             );
         }
     }
@@ -1763,16 +2299,16 @@ fn main() -> Result<()> {
     // 7. Interactive Event Loop
     let mut need_redraw = true;
     let mut coalesced_events: usize = 0;
-    let mut pending_transition = !standalone_imarkdown;
+    let mut pending_transition = !standalone_imarkdown && !standalone_picker;
     let mut modal_anchor: (u16, u16) = (0, 0);
     let mut pending_modal_grow = false;
     loop {
-        if imh_background_refresh
+        if imh_in_place_run.is_active()
             && !matches!(active_modal, ActiveModal::InteractiveForm { .. })
             && suspended_interactive_form.is_none()
         {
             active_interactive_md = None;
-            imh_background_refresh = false;
+            imh_in_place_run = ImhInPlaceRunMode::None;
             last_imh_auto_refresh = None;
         }
         if standalone_imarkdown
@@ -1810,7 +2346,7 @@ fn main() -> Result<()> {
         // Poll active interactive Markdown runner for UI-RPC modal requests or completion
         if let Some(ref session) = active_interactive_md {
             let can_poll_rpc = matches!(active_modal, ActiveModal::None)
-                || (imh_background_refresh
+                || (imh_in_place_run.is_active()
                     && matches!(active_modal, ActiveModal::InteractiveForm { .. }));
             if can_poll_rpc {
                 while let Ok(pending) = session.rpc_rx.try_recv() {
@@ -1821,7 +2357,7 @@ fn main() -> Result<()> {
                             default_value,
                             masked,
                         } => {
-                            if imh_background_refresh {
+                            if imh_in_place_run.is_auto_refresh() {
                                 let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
                                     ok: false,
                                     value: String::new(),
@@ -1829,6 +2365,11 @@ fn main() -> Result<()> {
                                 });
                                 continue;
                             }
+                            suspend_in_place_manual_action(
+                                &mut imh_in_place_run,
+                                &mut active_modal,
+                                &mut suspended_interactive_form,
+                            );
                             let mut ctx = make_macro_ctx!(&config);
                             ctx.window_width = size.width as usize;
                             ctx.window_height = size.height as usize;
@@ -1856,7 +2397,7 @@ fn main() -> Result<()> {
                             break;
                         }
                         bashmenu_core::UiRpcRequest::Message { title, text } => {
-                            if imh_background_refresh {
+                            if imh_in_place_run.is_auto_refresh() {
                                 let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
                                     ok: false,
                                     value: String::new(),
@@ -1864,6 +2405,11 @@ fn main() -> Result<()> {
                                 });
                                 continue;
                             }
+                            suspend_in_place_manual_action(
+                                &mut imh_in_place_run,
+                                &mut active_modal,
+                                &mut suspended_interactive_form,
+                            );
                             let mut ctx = make_macro_ctx!(&config);
                             ctx.window_width = size.width as usize;
                             ctx.window_height = size.height as usize;
@@ -1938,7 +2484,7 @@ fn main() -> Result<()> {
                             }
                         }
                         bashmenu_core::UiRpcRequest::ClipboardCopy { text } => {
-                            if imh_background_refresh {
+                            if imh_in_place_run.is_auto_refresh() {
                                 let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
                                     ok: false,
                                     value: String::new(),
@@ -1961,7 +2507,7 @@ fn main() -> Result<()> {
                             need_redraw = true;
                         }
                         bashmenu_core::UiRpcRequest::GotoPage { page } => {
-                            if imh_background_refresh {
+                            if imh_in_place_run.is_auto_refresh() {
                                 let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
                                     ok: false,
                                     value: String::new(),
@@ -2020,9 +2566,12 @@ fn main() -> Result<()> {
         if let Some(done) = finished_md {
             active_interactive_md = None;
             if let Some(mut suspended) = suspended_interactive_form.take() {
-                imh_background_refresh = false;
+                imh_in_place_run = ImhInPlaceRunMode::None;
                 last_imh_auto_refresh = Some(Instant::now());
-                if done.exit_code != 0 && suspended.is_auto_run {
+                if done.exit_code != 0
+                    && (suspended.is_auto_run
+                        || matches!(suspended.post_nav, PostScriptNav::StayOnPage))
+                {
                     let first_err = done
                         .stderr
                         .lines()
@@ -2040,7 +2589,9 @@ fn main() -> Result<()> {
                         err_msg.clone(),
                         6.0,
                     );
-                    suspended.modal.push_error_banner(err_msg);
+                    if suspended.is_auto_run {
+                        suspended.modal.push_error_banner(err_msg);
+                    }
                 }
 
                 let show_form = match suspended.post_nav {
@@ -2086,18 +2637,7 @@ fn main() -> Result<()> {
                     ctx.window_width = size.width as usize;
                     ctx.window_height = size.height as usize;
                     ctx.screen_width = size.width as usize;
-                    let title = done
-                        .frontmatter
-                        .title
-                        .as_deref()
-                        .map(|t| {
-                            bashmenu_core::interpolate_placeholders_with_doc_vars(
-                                t,
-                                &ctx,
-                                &done.frontmatter.vars,
-                            )
-                        })
-                        .unwrap_or(done.fallback_title);
+                    let title = done.frontmatter.title.unwrap_or(done.fallback_title);
                     let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
                         &done.markdown_body,
                         &ctx,
@@ -2110,27 +2650,31 @@ fn main() -> Result<()> {
                         );
                     }
                 }
-            } else if imh_background_refresh {
-                imh_background_refresh = false;
+            } else if imh_in_place_run.is_active() {
+                let finished_mode =
+                    std::mem::replace(&mut imh_in_place_run, ImhInPlaceRunMode::None);
                 last_imh_auto_refresh = Some(Instant::now());
+                if let ImhInPlaceRunMode::ManualAction { block_id } = finished_mode {
+                    if done.exit_code != 0 {
+                        let first_err = done
+                            .stderr
+                            .lines()
+                            .map(str::trim)
+                            .find(|l| !l.is_empty())
+                            .map(String::from)
+                            .unwrap_or_else(|| format!("Block '{block_id}' failed"));
+                        let err_msg =
+                            format!("Error: Exit Code {} - {}", done.exit_code, first_err);
+                        push_error_toast(&mut toast_rack, "Interactive Markdown", err_msg, 6.0);
+                    }
+                }
             } else {
                 let mut ctx = make_macro_ctx!(&config);
                 ctx.allow_command_macros = active_interactive_allow_commands;
                 ctx.window_width = size.width as usize;
                 ctx.window_height = size.height as usize;
                 ctx.screen_width = size.width as usize;
-                let title = done
-                    .frontmatter
-                    .title
-                    .as_deref()
-                    .map(|t| {
-                        bashmenu_core::interpolate_placeholders_with_doc_vars(
-                            t,
-                            &ctx,
-                            &done.frontmatter.vars,
-                        )
-                    })
-                    .unwrap_or(done.fallback_title);
+                let title = done.frontmatter.title.unwrap_or(done.fallback_title);
                 let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
                     &done.markdown_body,
                     &ctx,
@@ -2171,25 +2715,88 @@ fn main() -> Result<()> {
         };
 
         if last_plugin_check.elapsed() >= gutter_interval {
-            plugin_engine.trigger_html_plugins(
-                &config,
-                &make_macro_ctx!(&config),
-                &menu_view
-                    .layout()
-                    .plugin_commands(Some(&styles.widget_plugins)),
-                false,
-            );
+            if !standalone_picker && !standalone_imarkdown {
+                plugin_engine.trigger_html_plugins(
+                    &config,
+                    &make_macro_ctx!(&config),
+                    &menu_view
+                        .layout()
+                        .plugin_commands(Some(&styles.widget_plugins)),
+                    false,
+                );
+            }
             if let Some(ref gutter_tmpl) = config.settings.status_gutter {
                 let mut ctx = make_macro_ctx!(&config);
                 ctx.window_width = size.width as usize;
                 ctx.window_height = size.height as usize;
                 ctx.screen_width = size.width as usize;
-                let gutter_str = interpolate_placeholders(gutter_tmpl, &ctx);
-                if menu_view.update_status_gutter(gutter_str) {
-                    need_redraw = true;
-                }
+                cached_base_gutter = interpolate_placeholders(gutter_tmpl, &ctx);
             }
             last_plugin_check = Instant::now();
+        }
+
+        let active_spinner_style =
+            resolve_spinner_style(None, &config, &themes).unwrap_or_default();
+        let plugins_in_flight =
+            !standalone_picker && !standalone_imarkdown && plugin_engine.has_any_in_flight();
+        menu_view.set_spinner_style(active_spinner_style);
+        if plugins_in_flight {
+            menu_view.set_plugin_in_flight(plugin_engine.in_flight_keys());
+        } else {
+            menu_view.set_plugin_in_flight(std::collections::HashSet::new());
+        }
+
+        // Sync busy spinner state on active IMH modal (manual action or background refresh)
+        if let ActiveModal::InteractiveForm { ref mut modal, .. } = active_modal {
+            match &imh_in_place_run {
+                ImhInPlaceRunMode::ManualAction { .. } => {
+                    if modal.set_busy_if_changed("Running...", active_spinner_style) {
+                        need_redraw = true;
+                    }
+                }
+                ImhInPlaceRunMode::AutoRefresh => {
+                    if modal.set_busy_if_changed("Refreshing...", active_spinner_style) {
+                        need_redraw = true;
+                    }
+                }
+                ImhInPlaceRunMode::None => {
+                    if modal.is_busy() {
+                        modal.clear_busy();
+                        need_redraw = true;
+                    }
+                }
+            }
+        }
+
+        // Keep status gutter refresh spinner in sync using the cached base gutter (no per-tick macro re-eval)
+        if config.settings.status_gutter.is_some() {
+            let effective_gutter = if plugins_in_flight {
+                let frame = active_spinner_style.current_frame();
+                if cached_base_gutter.is_empty() {
+                    frame.to_string()
+                } else {
+                    format!("{frame} {cached_base_gutter}")
+                }
+            } else {
+                cached_base_gutter.clone()
+            };
+            if menu_view.update_status_gutter(effective_gutter) {
+                need_redraw = true;
+            }
+        }
+
+        // Advance spinner animation only when a spinner is actually in-flight or visible on screen
+        let spinner_active = plugins_in_flight
+            || (matches!(active_modal, ActiveModal::None) && menu_view.has_spinner_widget())
+            || matches!(
+                active_modal,
+                ActiveModal::InteractiveForm { ref modal, .. }
+                    if modal.is_busy() || modal.has_inline_spinner()
+            );
+        let spinner_interval = active_spinner_style.tick_interval();
+        if spinner_active && last_spinner_tick.elapsed() >= spinner_interval {
+            need_redraw = true;
+            last_spinner_tick = Instant::now();
         }
 
         // Periodic check to advance marquee ticker (only when a visible row or radio modal overflows)
@@ -2251,17 +2858,22 @@ fn main() -> Result<()> {
         }
 
         // Background & modal Clock / Stopwatch / Timer tick + completion alert
-        let (timer_finished, timer_muted) = match active_modal {
-            ActiveModal::Clock(ref mut m) => (m.state.poll_timer_finished(), m.state.sound_muted),
-            _ => (
-                clock_runtime.poll_timer_finished(),
-                clock_runtime.sound_muted,
-            ),
+        let (timer_finished, timer_muted, timer_bg_fired) = match active_modal {
+            ActiveModal::Clock(ref mut m) => {
+                let finished = m.state.poll_timer_finished();
+                let bg_fired = finished && m.state.take_background_audio_fired();
+                (finished, m.state.sound_muted, bg_fired)
+            }
+            _ => {
+                let finished = clock_runtime.poll_timer_finished();
+                let bg_fired = finished && clock_runtime.take_background_audio_fired();
+                (finished, clock_runtime.sound_muted, bg_fired)
+            }
         };
         if timer_finished {
             let title = t!("clock.title");
             let message = t!("clock.timer_done");
-            bashmenu_tui::trigger_timer_alert(&title, &message, timer_muted);
+            bashmenu_tui::trigger_timer_alert_ex(&title, &message, timer_muted, timer_bg_fired);
             toast_rack.add(ToastNotification {
                 message,
                 title: Some(title),
@@ -2329,7 +2941,7 @@ fn main() -> Result<()> {
                                 expanded_args,
                             ) {
                                 active_interactive_md = Some(session);
-                                imh_background_refresh = true;
+                                imh_in_place_run = ImhInPlaceRunMode::AutoRefresh;
                             }
                         }
                     }
@@ -2338,9 +2950,9 @@ fn main() -> Result<()> {
             }
         } else if suspended_interactive_form.is_none() {
             last_imh_auto_refresh = None;
-            if imh_background_refresh {
+            if imh_in_place_run.is_active() {
                 active_interactive_md = None;
-                imh_background_refresh = false;
+                imh_in_place_run = ImhInPlaceRunMode::None;
             }
         }
 
@@ -2370,7 +2982,17 @@ fn main() -> Result<()> {
             && pending_action.is_none()
             && !pending_transition
             && !pending_modal_grow
-            && matches!(active_modal, ActiveModal::None)
+            && matches!(
+                active_modal,
+                ActiveModal::None
+                    | ActiveModal::InteractiveForm { .. }
+                    | ActiveModal::Message(_)
+                    | ActiveModal::ItemMessage(_, _)
+                    | ActiveModal::RpcMessage(_, _)
+                    | ActiveModal::Help(_)
+                    | ActiveModal::NoteViewer(_)
+                    | ActiveModal::StreamOutput(_)
+            )
             && coalesced_events < 12
             && bashmenu_tui::poll_event(Duration::ZERO).unwrap_or(false);
 
@@ -2451,7 +3073,10 @@ fn main() -> Result<()> {
         }
 
         // Periodic check for inactivity timeout
-        if let Some(ref timeout) = config.settings.inactivity_timeout {
+        if let Some(timeout) = (!standalone_picker)
+            .then_some(&config.settings.inactivity_timeout)
+            .and_then(|o| o.as_ref())
+        {
             if let (Some(ms), Some(cmd_raw)) = (timeout.milliseconds, timeout.command.as_deref()) {
                 if ms > 0 && last_interaction.elapsed().as_millis() >= ms as u128 {
                     last_interaction = Instant::now();
@@ -2479,21 +3104,25 @@ fn main() -> Result<()> {
                         let use_fb_kitty = is_kitty_console
                             && guard.has_framebuffer()
                             && bashmenu_tui::should_use_fb_kitty_console(true);
-                        if use_fb_kitty {
-                            if let Some(fb) = guard.framebuffer_mut() {
-                                let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
-                                    &cmd,
-                                    None,
-                                    fb,
-                                    styles.background,
-                                );
-                                fb.invalidate_cache();
+                        {
+                            let _timer_alarm =
+                                arm_clock_alarm_for_child(&mut active_modal, &mut clock_runtime);
+                            if use_fb_kitty {
+                                if let Some(fb) = guard.framebuffer_mut() {
+                                    let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
+                                        &cmd,
+                                        None,
+                                        fb,
+                                        styles.background,
+                                    );
+                                    fb.invalidate_cache();
+                                }
+                            } else {
+                                let _ = guard.suspend_keep_alt(|| {
+                                    let _ = Command::new("sh").arg("-c").arg(&cmd).status();
+                                    Ok(())
+                                });
                             }
-                        } else {
-                            let _ = guard.suspend_keep_alt(|| {
-                                let _ = Command::new("sh").arg("-c").arg(&cmd).status();
-                                Ok(())
-                            });
                         }
                         last_interaction = Instant::now();
                         pending_transition = true;
@@ -2549,6 +3178,9 @@ fn main() -> Result<()> {
             poll_timeout = poll_timeout.min(Duration::from_millis(15));
         } else if let ActiveModal::Clock(ref m) = active_modal {
             poll_timeout = poll_timeout.min(m.poll_interval());
+        } else if spinner_active {
+            let rem = spinner_interval.saturating_sub(last_spinner_tick.elapsed());
+            poll_timeout = poll_timeout.min(rem.max(Duration::from_millis(16)));
         } else if matches!(
             active_modal,
             ActiveModal::InteractiveForm { ref frontmatter, .. } if frontmatter.refresh.is_some()
@@ -2607,6 +3239,7 @@ fn main() -> Result<()> {
                     menu_view.handle_interaction();
                 }
             }
+            let prev_need_redraw = need_redraw;
             need_redraw = true;
             let prev_levels = menu_view.menu_level_titles();
             let prev_scroll = menu_view.current_scroll_offset();
@@ -2642,7 +3275,19 @@ fn main() -> Result<()> {
                 ActiveModal::Help(modal) => {
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -2760,6 +3405,125 @@ fn main() -> Result<()> {
                                 clock_runtime = closed.into_state();
                             }
                             if cli.clock {
+                                break;
+                            }
+                        }
+                    }
+                }
+                ActiveModal::DatePicker(item_opt, modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => DateTimePickerAction::None,
+                    };
+                    match action {
+                        DateTimePickerAction::None => {}
+                        DateTimePickerAction::Confirmed(val) => {
+                            if let Some(item) = item_opt.take() {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                ctx.screen_width = size.width as usize;
+                                let mut resolved_item = item;
+                                resolved_item
+                                    .apply_datetime_picker_result(DateTimePickerKind::Date, &val);
+                                if resolved_item.first_datetime_picker_spec().is_none()
+                                    && resolved_item.first_picker_spec(&ctx).is_none()
+                                {
+                                    resolved_item.interpolate_template_macros(&ctx);
+                                }
+                                active_modal = ActiveModal::None;
+                                pending_action = Some(MenuAction::Execute(resolved_item));
+                            } else {
+                                standalone_picker_output = Some(val);
+                                break;
+                            }
+                        }
+                        DateTimePickerAction::Cancelled => {
+                            let is_standalone = item_opt.is_none();
+                            active_modal = ActiveModal::None;
+                            if is_standalone {
+                                standalone_picker_cancelled = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                ActiveModal::TimePicker(item_opt, modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => DateTimePickerAction::None,
+                    };
+                    match action {
+                        DateTimePickerAction::None => {}
+                        DateTimePickerAction::Confirmed(val) => {
+                            if let Some(item) = item_opt.take() {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                ctx.screen_width = size.width as usize;
+                                let mut resolved_item = item;
+                                resolved_item
+                                    .apply_datetime_picker_result(DateTimePickerKind::Time, &val);
+                                if resolved_item.first_datetime_picker_spec().is_none()
+                                    && resolved_item.first_picker_spec(&ctx).is_none()
+                                {
+                                    resolved_item.interpolate_template_macros(&ctx);
+                                }
+                                active_modal = ActiveModal::None;
+                                pending_action = Some(MenuAction::Execute(resolved_item));
+                            } else {
+                                standalone_picker_output = Some(val);
+                                break;
+                            }
+                        }
+                        DateTimePickerAction::Cancelled => {
+                            let is_standalone = item_opt.is_none();
+                            active_modal = ActiveModal::None;
+                            if is_standalone {
+                                standalone_picker_cancelled = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                ActiveModal::DateTimePicker(item_opt, modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => DateTimePickerAction::None,
+                    };
+                    match action {
+                        DateTimePickerAction::None => {}
+                        DateTimePickerAction::Confirmed(val) => {
+                            if let Some(item) = item_opt.take() {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                ctx.screen_width = size.width as usize;
+                                let mut resolved_item = item;
+                                resolved_item.apply_datetime_picker_result(
+                                    DateTimePickerKind::DateTime,
+                                    &val,
+                                );
+                                if resolved_item.first_datetime_picker_spec().is_none()
+                                    && resolved_item.first_picker_spec(&ctx).is_none()
+                                {
+                                    resolved_item.interpolate_template_macros(&ctx);
+                                }
+                                active_modal = ActiveModal::None;
+                                pending_action = Some(MenuAction::Execute(resolved_item));
+                            } else {
+                                standalone_picker_output = Some(val);
+                                break;
+                            }
+                        }
+                        DateTimePickerAction::Cancelled => {
+                            let is_standalone = item_opt.is_none();
+                            active_modal = ActiveModal::None;
+                            if is_standalone {
+                                standalone_picker_cancelled = true;
                                 break;
                             }
                         }
@@ -2945,7 +3709,22 @@ fn main() -> Result<()> {
                 ActiveModal::NoteViewer(modal) => {
                     let action = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let act = modal.handle_mouse(mouse, area);
+                            if is_scroll
+                                && matches!(act, NoteViewerAction::None)
+                                && modal.scroll_offset == prev_scroll
+                            {
+                                need_redraw = prev_need_redraw;
+                            }
+                            act
+                        }
                         _ => NoteViewerAction::None,
                     };
                     match action {
@@ -3029,13 +3808,19 @@ fn main() -> Result<()> {
                                         menu_view.render(f.area(), f.buffer_mut());
                                     });
                                 }
-                                let _ = guard.suspend(|| {
-                                    let mut cmd = Command::new(&editor_bin);
-                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                    cmd.arg(&temp_file);
-                                    let _ = cmd.status();
-                                    Ok(())
-                                });
+                                {
+                                    let _timer_alarm = clock_runtime.arm_background_alarm(
+                                        t!("clock.title"),
+                                        t!("clock.timer_done"),
+                                    );
+                                    let _ = guard.suspend(|| {
+                                        let mut cmd = Command::new(&editor_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                        cmd.arg(&temp_file);
+                                        let _ = cmd.status();
+                                        Ok(())
+                                    });
+                                }
                                 last_interaction = Instant::now();
                                 pending_transition = true;
 
@@ -3539,7 +4324,19 @@ fn main() -> Result<()> {
                 ActiveModal::Message(modal) => {
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -3550,7 +4347,19 @@ fn main() -> Result<()> {
                     let is_esc = matches!(ev, Event::Key(key) if key.code == KeyCode::Esc);
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -3565,7 +4374,19 @@ fn main() -> Result<()> {
                     let is_esc = matches!(ev, Event::Key(key) if key.code == KeyCode::Esc);
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -3607,7 +4428,25 @@ fn main() -> Result<()> {
                 ActiveModal::InteractiveForm { modal, .. } => {
                     let action = match ev {
                         Event::Key(key) => modal.handle_key_with_modifiers(key.code, key.modifiers),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let before = if is_scroll {
+                                Some(modal.scroll_snapshot())
+                            } else {
+                                None
+                            };
+                            let act = modal.handle_mouse(mouse, area);
+                            if let Some(prev_snap) = before {
+                                if act.is_none() && modal.scroll_snapshot() == prev_snap {
+                                    need_redraw = prev_need_redraw;
+                                }
+                            }
+                            act
+                        }
                         Event::Paste(text) => {
                             modal.paste(text.as_str());
                             None
@@ -3615,9 +4454,9 @@ fn main() -> Result<()> {
                         _ => None,
                     };
                     if let Some(act) = action {
-                        if imh_background_refresh {
+                        if imh_in_place_run.is_active() {
                             active_interactive_md = None;
-                            imh_background_refresh = false;
+                            imh_in_place_run = ImhInPlaceRunMode::None;
                         }
                         if let ActiveModal::InteractiveForm {
                             mut modal,
@@ -3729,18 +4568,14 @@ fn main() -> Result<()> {
                                         ) {
                                             Ok(session) => {
                                                 active_interactive_md = Some(session);
-                                                suspended_interactive_form =
-                                                    Some(SuspendedInteractiveForm {
-                                                        modal,
-                                                        reserved_scripts,
-                                                        frontmatter,
-                                                        fallback_title,
-                                                        post_nav: PostScriptNav::StayOnPage,
-                                                        running_block_id: Some(block_id),
-                                                        is_auto_run: false,
-                                                        pending_runs:
-                                                            std::collections::VecDeque::new(),
-                                                    });
+                                                imh_in_place_run =
+                                                    ImhInPlaceRunMode::ManualAction { block_id };
+                                                active_modal = ActiveModal::InteractiveForm {
+                                                    modal,
+                                                    reserved_scripts,
+                                                    frontmatter,
+                                                    fallback_title,
+                                                };
                                             }
                                             Err(err) => {
                                                 active_modal =
@@ -4007,18 +4842,14 @@ fn main() -> Result<()> {
                                         ) {
                                             Ok(session) => {
                                                 active_interactive_md = Some(session);
-                                                suspended_interactive_form =
-                                                    Some(SuspendedInteractiveForm {
-                                                        modal,
-                                                        reserved_scripts,
-                                                        frontmatter,
-                                                        fallback_title,
-                                                        post_nav: PostScriptNav::StayOnPage,
-                                                        running_block_id: Some(block_id),
-                                                        is_auto_run: false,
-                                                        pending_runs:
-                                                            std::collections::VecDeque::new(),
-                                                    });
+                                                imh_in_place_run =
+                                                    ImhInPlaceRunMode::ManualAction { block_id };
+                                                active_modal = ActiveModal::InteractiveForm {
+                                                    modal,
+                                                    reserved_scripts,
+                                                    frontmatter,
+                                                    fallback_title,
+                                                };
                                             }
                                             Err(err) => {
                                                 active_modal =
@@ -4998,6 +5829,19 @@ fn main() -> Result<()> {
                                         }
                                         _ => MenuAction::None,
                                     }
+                                } else if matches!(
+                                    mouse.kind,
+                                    crossterm::event::MouseEventKind::ScrollUp
+                                        | crossterm::event::MouseEventKind::ScrollDown
+                                ) {
+                                    let prev_sel = menu_view.selected_index();
+                                    let act = menu_view.handle_mouse(mouse, area);
+                                    if matches!(act, MenuAction::None)
+                                        && menu_view.selected_index() == prev_sel
+                                    {
+                                        need_redraw = prev_need_redraw;
+                                    }
+                                    act
                                 } else {
                                     let prev_levels = menu_view.menu_level_titles();
                                     let prev_snapshot = guard.last_drawn_buffer_clone();
@@ -5049,16 +5893,22 @@ fn main() -> Result<()> {
                                         menu_view.render(f.area(), f.buffer_mut());
                                     });
                                 }
-                                let _ = guard.suspend_keep_alt(|| {
-                                    let mut cmd = Command::new(&pager_bin);
-                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                    cmd.arg("--markdown").arg("--remote-images");
-                                    if !active_theme_name.trim().is_empty() {
-                                        cmd.arg("--theme").arg(&active_theme_name);
-                                    }
-                                    let _ = cmd.arg(&doc_path).status();
-                                    Ok(())
-                                });
+                                {
+                                    let _timer_alarm = arm_clock_alarm_for_child(
+                                        &mut active_modal,
+                                        &mut clock_runtime,
+                                    );
+                                    let _ = guard.suspend_keep_alt(|| {
+                                        let mut cmd = Command::new(&pager_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                        cmd.arg("--markdown").arg("--remote-images");
+                                        if !active_theme_name.trim().is_empty() {
+                                            cmd.arg("--theme").arg(&active_theme_name);
+                                        }
+                                        let _ = cmd.arg(&doc_path).status();
+                                        Ok(())
+                                    });
+                                }
                                 last_interaction = Instant::now();
                                 pending_transition = true;
                             } else {
@@ -5181,12 +6031,18 @@ fn main() -> Result<()> {
                                     menu_view.render(f.area(), f.buffer_mut());
                                 });
                             }
-                            let _ = guard.suspend_keep_alt(|| {
-                                let mut cmd = Command::new(&editor_bin);
-                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                let _ = cmd.status();
-                                Ok(())
-                            });
+                            {
+                                let _timer_alarm = arm_clock_alarm_for_child(
+                                    &mut active_modal,
+                                    &mut clock_runtime,
+                                );
+                                let _ = guard.suspend_keep_alt(|| {
+                                    let mut cmd = Command::new(&editor_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                    let _ = cmd.status();
+                                    Ok(())
+                                });
+                            }
                             last_interaction = Instant::now();
                             pending_transition = true;
                             pending_action = Some(MenuAction::Reload);
@@ -5214,22 +6070,28 @@ fn main() -> Result<()> {
                                     menu_view.render(f.area(), f.buffer_mut());
                                 });
                             }
-                            let _ = guard.suspend_keep_alt(|| {
-                                let mut cmd = Command::new(&menuedit_bin);
-                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                cmd.arg("-f").arg(&target_menu_path);
-                                if !path_str.is_empty() {
-                                    cmd.arg("--select-path").arg(&path_str);
-                                }
-                                if let Some(ref t) = sel_title {
-                                    cmd.arg("--select-title").arg(t);
-                                }
-                                if !title_chain.is_empty() {
-                                    cmd.arg("--title-chain").arg(&title_chain);
-                                }
-                                let _ = cmd.status();
-                                Ok(())
-                            });
+                            {
+                                let _timer_alarm = arm_clock_alarm_for_child(
+                                    &mut active_modal,
+                                    &mut clock_runtime,
+                                );
+                                let _ = guard.suspend_keep_alt(|| {
+                                    let mut cmd = Command::new(&menuedit_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                    cmd.arg("-f").arg(&target_menu_path);
+                                    if !path_str.is_empty() {
+                                        cmd.arg("--select-path").arg(&path_str);
+                                    }
+                                    if let Some(ref t) = sel_title {
+                                        cmd.arg("--select-title").arg(t);
+                                    }
+                                    if !title_chain.is_empty() {
+                                        cmd.arg("--title-chain").arg(&title_chain);
+                                    }
+                                    let _ = cmd.status();
+                                    Ok(())
+                                });
+                            }
                             last_interaction = Instant::now();
                             pending_transition = true;
                             pending_action = Some(MenuAction::Reload);
@@ -5390,16 +6252,22 @@ fn main() -> Result<()> {
                                     menu_view.render(f.area(), f.buffer_mut());
                                 });
                             }
-                            let _ = guard.suspend_keep_alt(|| {
-                                let mut cmd = Command::new(&themeedit_bin);
-                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                cmd.arg("-f").arg(&themes_path);
-                                if !active_theme_name.is_empty() {
-                                    cmd.arg("-t").arg(&active_theme_name);
-                                }
-                                let _ = cmd.status();
-                                Ok(())
-                            });
+                            {
+                                let _timer_alarm = arm_clock_alarm_for_child(
+                                    &mut active_modal,
+                                    &mut clock_runtime,
+                                );
+                                let _ = guard.suspend_keep_alt(|| {
+                                    let mut cmd = Command::new(&themeedit_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                    cmd.arg("-f").arg(&themes_path);
+                                    if !active_theme_name.is_empty() {
+                                        cmd.arg("-t").arg(&active_theme_name);
+                                    }
+                                    let _ = cmd.status();
+                                    Ok(())
+                                });
+                            }
                             last_interaction = Instant::now();
                             pending_transition = true;
                             pending_action = Some(MenuAction::Reload);
@@ -5424,21 +6292,27 @@ fn main() -> Result<()> {
                                         menu_view.render(f.area(), f.buffer_mut());
                                     });
                                 }
-                                let _ = guard.suspend_keep_alt(|| {
-                                    let mut cmd = Command::new(&shortcutedit_bin);
-                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                    let status = cmd.arg("-f").arg(&shortcuts_path).status();
-                                    if status.is_err() {
-                                        let mut fallback = Command::new(&menuedit_bin);
-                                        bashmenu_core::apply_runtime_mode_args(&mut fallback);
-                                        let _ = fallback
-                                            .arg("--shortcuts")
-                                            .arg("-f")
-                                            .arg(&shortcuts_path)
-                                            .status();
-                                    }
-                                    Ok(())
-                                });
+                                {
+                                    let _timer_alarm = arm_clock_alarm_for_child(
+                                        &mut active_modal,
+                                        &mut clock_runtime,
+                                    );
+                                    let _ = guard.suspend_keep_alt(|| {
+                                        let mut cmd = Command::new(&shortcutedit_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                        let status = cmd.arg("-f").arg(&shortcuts_path).status();
+                                        if status.is_err() {
+                                            let mut fallback = Command::new(&menuedit_bin);
+                                            bashmenu_core::apply_runtime_mode_args(&mut fallback);
+                                            let _ = fallback
+                                                .arg("--shortcuts")
+                                                .arg("-f")
+                                                .arg(&shortcuts_path)
+                                                .status();
+                                        }
+                                        Ok(())
+                                    });
+                                }
                                 last_interaction = Instant::now();
                                 pending_transition = true;
                                 pending_action = Some(MenuAction::Reload);
@@ -5780,32 +6654,12 @@ fn main() -> Result<()> {
                                     let safe_ctx =
                                         ctx.clone().with_allow_command_macros(effective_allow_cmds);
                                     let caller_vars = extract_menu_item_vars(&item, &safe_ctx);
-                                    if bashmenu_core::has_interactive_markdown_form(&body) {
-                                        let (form_modal, reserved_scripts) =
-                                            build_interactive_form_modal(
-                                                &body,
-                                                &mut fm,
-                                                &fallback_title,
-                                                &safe_ctx,
-                                                &caller_vars,
-                                            );
-                                        activate_or_run_form_page(
-                                            Box::new(form_modal),
-                                            reserved_scripts,
-                                            fm,
-                                            fallback_title,
-                                            std::collections::VecDeque::new(),
-                                            &mut active_modal,
-                                            &mut active_interactive_md,
-                                            &mut suspended_interactive_form,
-                                            &mut toast_rack,
-                                        );
-                                    } else {
-                                        let body_vars = bashmenu_core::extract_imh_body_vars(&body);
-                                        fm.vars = bashmenu_core::resolve_imh_vars(
-                                            &fm.vars,
-                                            &body_vars,
+                                    if bashmenu_core::has_unnamed_inline_scripts(&body) {
+                                        let _doc_vars = bashmenu_core::resolve_frontmatter_and_vars(
+                                            &mut fm,
+                                            &body,
                                             &caller_vars,
+                                            &safe_ctx,
                                         );
                                         match ui_rpc::spawn_interactive_markdown(
                                             fm,
@@ -5825,6 +6679,26 @@ fn main() -> Result<()> {
                                                     ));
                                             }
                                         }
+                                    } else {
+                                        let (form_modal, reserved_scripts) =
+                                            build_interactive_form_modal(
+                                                &body,
+                                                &mut fm,
+                                                &fallback_title,
+                                                &safe_ctx,
+                                                &caller_vars,
+                                            );
+                                        activate_or_run_form_page(
+                                            Box::new(form_modal),
+                                            reserved_scripts,
+                                            fm,
+                                            fallback_title,
+                                            std::collections::VecDeque::new(),
+                                            &mut active_modal,
+                                            &mut active_interactive_md,
+                                            &mut suspended_interactive_form,
+                                            &mut toast_rack,
+                                        );
                                     }
                                 } else {
                                     let caller_vars = extract_menu_item_vars(&item, &ctx);
@@ -6144,6 +7018,41 @@ fn main() -> Result<()> {
                                 .with_allow_new(picker_spec.is_new);
                                 active_modal =
                                     ActiveModal::ItemFilePicker(item, picker_spec.is_dir, picker);
+                            } else if let Some(dt_spec) = item.first_datetime_picker_spec() {
+                                let default_title = match dt_spec.kind {
+                                    DateTimePickerKind::Date => "Select Date",
+                                    DateTimePickerKind::Time => "Select Time",
+                                    DateTimePickerKind::DateTime => "Select Date & Time",
+                                };
+                                let raw_title = item.title().unwrap_or(default_title);
+                                let title = interpolate_placeholders(raw_title, &ctx);
+                                let fw = if dt_spec.monday_first {
+                                    FirstWeekday::Monday
+                                } else {
+                                    FirstWeekday::Sunday
+                                };
+                                active_modal = match dt_spec.kind {
+                                    DateTimePickerKind::Date => ActiveModal::DatePicker(
+                                        Some(item),
+                                        DatePickerModal::new(title)
+                                            .with_first_weekday(fw)
+                                            .with_adjacent_days(dt_spec.show_adjacent_days),
+                                    ),
+                                    DateTimePickerKind::Time => ActiveModal::TimePicker(
+                                        Some(item),
+                                        TimePickerModal::new(title)
+                                            .with_24h(dt_spec.use_24h)
+                                            .with_seconds(dt_spec.show_seconds),
+                                    ),
+                                    DateTimePickerKind::DateTime => ActiveModal::DateTimePicker(
+                                        Some(item),
+                                        DateTimePickerModal::new(title)
+                                            .with_first_weekday(fw)
+                                            .with_adjacent_days(dt_spec.show_adjacent_days)
+                                            .with_24h(dt_spec.use_24h)
+                                            .with_seconds(dt_spec.show_seconds),
+                                    ),
+                                };
                             } else if item.r#type == MenuItemType::Editor {
                                 let target_raw = item
                                     .file
@@ -6173,31 +7082,41 @@ fn main() -> Result<()> {
                                             });
                                     }
                                 }
-                                let _ = guard.suspend_keep_alt(|| {
-                                    let mut cmd = Command::new(&editor_bin);
-                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                    let trimmed = target.trim();
-                                    if !trimmed.is_empty() {
-                                        cmd.arg(trimmed);
-                                    }
-                                    if let Some(ts) = item.tabstop {
-                                        cmd.arg("--tabstop").arg(ts.to_string());
-                                    }
-                                    if let Some(sw) =
-                                        item.extra.get("show_whitespace").and_then(|v| v.as_bool())
-                                    {
-                                        if sw {
-                                            cmd.arg("--show-whitespace");
+                                {
+                                    let _timer_alarm = arm_clock_alarm_for_child(
+                                        &mut active_modal,
+                                        &mut clock_runtime,
+                                    );
+                                    let _ = guard.suspend_keep_alt(|| {
+                                        let mut cmd = Command::new(&editor_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                        let trimmed = target.trim();
+                                        if !trimmed.is_empty() {
+                                            cmd.arg(trimmed);
                                         }
-                                    }
-                                    if let Some(tts) =
-                                        item.extra.get("tab_to_spaces").and_then(|v| v.as_bool())
-                                    {
-                                        cmd.arg(format!("--tab-to-spaces={tts}"));
-                                    }
-                                    let _ = cmd.status();
-                                    Ok(())
-                                });
+                                        if let Some(ts) = item.tabstop {
+                                            cmd.arg("--tabstop").arg(ts.to_string());
+                                        }
+                                        if let Some(sw) = item
+                                            .extra
+                                            .get("show_whitespace")
+                                            .and_then(|v| v.as_bool())
+                                        {
+                                            if sw {
+                                                cmd.arg("--show-whitespace");
+                                            }
+                                        }
+                                        if let Some(tts) = item
+                                            .extra
+                                            .get("tab_to_spaces")
+                                            .and_then(|v| v.as_bool())
+                                        {
+                                            cmd.arg(format!("--tab-to-spaces={tts}"));
+                                        }
+                                        let _ = cmd.status();
+                                        Ok(())
+                                    });
+                                }
                                 last_interaction = Instant::now();
                                 if trans_enabled {
                                     pending_transition = true;
@@ -6229,16 +7148,22 @@ fn main() -> Result<()> {
                                             );
                                         }
                                     }
-                                    let _ = guard.suspend_keep_alt(|| {
-                                        let mut cmd = Command::new(&themeedit_bin);
-                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                        cmd.arg("-f").arg(&themes_path);
-                                        if !active_theme_name.is_empty() {
-                                            cmd.arg("-t").arg(&active_theme_name);
-                                        }
-                                        let _ = cmd.status();
-                                        Ok(())
-                                    });
+                                    {
+                                        let _timer_alarm = arm_clock_alarm_for_child(
+                                            &mut active_modal,
+                                            &mut clock_runtime,
+                                        );
+                                        let _ = guard.suspend_keep_alt(|| {
+                                            let mut cmd = Command::new(&themeedit_bin);
+                                            bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                            cmd.arg("-f").arg(&themes_path);
+                                            if !active_theme_name.is_empty() {
+                                                cmd.arg("-t").arg(&active_theme_name);
+                                            }
+                                            let _ = cmd.status();
+                                            Ok(())
+                                        });
+                                    }
                                     last_interaction = Instant::now();
                                     if trans_enabled {
                                         pending_transition = true;
@@ -6276,22 +7201,28 @@ fn main() -> Result<()> {
                                             );
                                         }
                                     }
-                                    let _ = guard.suspend_keep_alt(|| {
-                                        let mut cmd = Command::new(&menuedit_bin);
-                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                        cmd.arg("-f").arg(&menu_path);
-                                        if !path_str.is_empty() {
-                                            cmd.arg("--select-path").arg(&path_str);
-                                        }
-                                        if let Some(ref t) = sel_title {
-                                            cmd.arg("--select-title").arg(t);
-                                        }
-                                        if !title_chain.is_empty() {
-                                            cmd.arg("--title-chain").arg(&title_chain);
-                                        }
-                                        let _ = cmd.status();
-                                        Ok(())
-                                    });
+                                    {
+                                        let _timer_alarm = arm_clock_alarm_for_child(
+                                            &mut active_modal,
+                                            &mut clock_runtime,
+                                        );
+                                        let _ = guard.suspend_keep_alt(|| {
+                                            let mut cmd = Command::new(&menuedit_bin);
+                                            bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                            cmd.arg("-f").arg(&menu_path);
+                                            if !path_str.is_empty() {
+                                                cmd.arg("--select-path").arg(&path_str);
+                                            }
+                                            if let Some(ref t) = sel_title {
+                                                cmd.arg("--select-title").arg(t);
+                                            }
+                                            if !title_chain.is_empty() {
+                                                cmd.arg("--title-chain").arg(&title_chain);
+                                            }
+                                            let _ = cmd.status();
+                                            Ok(())
+                                        });
+                                    }
                                     last_interaction = Instant::now();
                                     pending_transition = true;
                                     pending_action = Some(MenuAction::Reload);
@@ -6459,53 +7390,64 @@ fn main() -> Result<()> {
                                                         && bashmenu_tui::should_use_fb_kitty_console(
                                                             true,
                                                         );
-                                                    if use_fb_kitty {
-                                                        if let Some(fb) = guard.framebuffer_mut() {
-                                                            let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
-                                                                &effective_cmd,
-                                                                None,
-                                                                fb,
-                                                                styles.background,
+                                                    {
+                                                        let _timer_alarm =
+                                                            arm_clock_alarm_for_child(
+                                                                &mut active_modal,
+                                                                &mut clock_runtime,
                                                             );
-                                                            fb.invalidate_cache();
-                                                        }
-                                                    } else {
-                                                        let run_console =
-                                                            || -> std::io::Result<()> {
-                                                                if use_alt {
-                                                                    let mut stdout =
-                                                                        std::io::stdout();
-                                                                    let _ = stdout.write_all(
-                                                                        b"\x1b[0m\x1b[H\x1b[2J",
-                                                                    );
-                                                                    let _ = stdout.flush();
-                                                                }
-                                                                if !is_quiet {
-                                                                    println!(
-                                                                        "\n--- Running Command: {} ---\n",
-                                                                        effective_cmd
-                                                                    );
-                                                                }
-                                                                let _ = Command::new("/bin/bash")
-                                                                    .arg("-c")
-                                                                    .arg(&effective_cmd)
-                                                                    .status();
-                                                                if !is_quiet {
-                                                                    println!("\n--------------------------------------------------");
-                                                                    print!("Press [ENTER] to return to menu...");
-                                                                    let _ =
-                                                                        std::io::stdout().flush();
-                                                                    let mut input = String::new();
-                                                                    let _ = std::io::stdin()
-                                                                        .read_line(&mut input);
-                                                                }
-                                                                Ok(())
-                                                            };
-                                                        if use_alt {
-                                                            let _ =
-                                                                guard.suspend_keep_alt(run_console);
+                                                        if use_fb_kitty {
+                                                            if let Some(fb) =
+                                                                guard.framebuffer_mut()
+                                                            {
+                                                                let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
+                                                                    &effective_cmd,
+                                                                    None,
+                                                                    fb,
+                                                                    styles.background,
+                                                                );
+                                                                fb.invalidate_cache();
+                                                            }
                                                         } else {
-                                                            let _ = guard.suspend(run_console);
+                                                            let run_console =
+                                                                || -> std::io::Result<()> {
+                                                                    if use_alt {
+                                                                        let mut stdout =
+                                                                            std::io::stdout();
+                                                                        let _ = stdout.write_all(
+                                                                            b"\x1b[0m\x1b[H\x1b[2J",
+                                                                        );
+                                                                        let _ = stdout.flush();
+                                                                    }
+                                                                    if !is_quiet {
+                                                                        println!(
+                                                                            "\n--- Running Command: {} ---\n",
+                                                                            effective_cmd
+                                                                        );
+                                                                    }
+                                                                    let _ =
+                                                                        Command::new("/bin/bash")
+                                                                            .arg("-c")
+                                                                            .arg(&effective_cmd)
+                                                                            .status();
+                                                                    if !is_quiet {
+                                                                        println!("\n--------------------------------------------------");
+                                                                        print!("Press [ENTER] to return to menu...");
+                                                                        let _ = std::io::stdout()
+                                                                            .flush();
+                                                                        let mut input =
+                                                                            String::new();
+                                                                        let _ = std::io::stdin()
+                                                                            .read_line(&mut input);
+                                                                    }
+                                                                    Ok(())
+                                                                };
+                                                            if use_alt {
+                                                                let _ = guard
+                                                                    .suspend_keep_alt(run_console);
+                                                            } else {
+                                                                let _ = guard.suspend(run_console);
+                                                            }
                                                         }
                                                     }
                                                     last_interaction = Instant::now();
@@ -6568,7 +7510,11 @@ fn main() -> Result<()> {
     }
 
     drop(guard);
-    if standalone_imarkdown && standalone_cancelled {
+    if let Some(out) = standalone_picker_output {
+        println!("{}", out);
+        return Ok(());
+    }
+    if standalone_picker_cancelled || (standalone_imarkdown && standalone_cancelled) {
         std::process::exit(1);
     }
 
@@ -6605,6 +7551,15 @@ fn render_active_modal_into(
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::Clock(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::DatePicker(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::TimePicker(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::DateTimePicker(_, modal) => {
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::Input(modal) => {
@@ -6813,25 +7768,25 @@ mod tests {
 
         assert_eq!(
             build_get_sh_args(
-                true, false, None, false, false, false, false, false, false, false, false
+                true, false, None, false, false, false, false, false, false, false, false, false
             ),
             vec!["--testing", "--binaries-only"]
         );
         assert_eq!(
             build_get_sh_args(
-                false, true, None, false, false, false, false, false, false, false, false
+                false, true, None, false, false, false, false, false, false, false, false, false
             ),
             vec!["--nightly", "--binaries-only"]
         );
         assert_eq!(
             build_get_sh_args(
-                false, true, None, true, false, false, false, false, false, false, true
+                false, true, None, true, false, false, false, false, false, false, false, true
             ),
             vec!["--nightly", "--merge", "-y"]
         );
         assert_eq!(
             build_get_sh_args(
-                false, false, None, false, true, false, false, false, false, false, false
+                false, false, None, false, true, false, false, false, false, false, false, false
             ),
             vec!["--weekly", "--update-menu"]
         );
@@ -6847,6 +7802,7 @@ mod tests {
                 true,
                 true,
                 true,
+                true,
                 false
             ),
             vec![
@@ -6857,7 +7813,8 @@ mod tests {
                 "--update-layouts",
                 "--update-plugins",
                 "--update-templates",
-                "--update-imh"
+                "--update-imh",
+                "--update-fonts"
             ]
         );
     }
@@ -6922,5 +7879,49 @@ Rows: {input: id="proc_limit": default="{var:proc_limit}"}
         assert_eq!(fm.vars.get("proc_sort").map(String::as_str), Some("mem"));
         assert_eq!(fm.vars.get("proc_limit").map(String::as_str), Some("20"));
         assert!(!fm.vars.contains_key("proc-limit"));
+    }
+
+    #[test]
+    fn test_resolve_spinner_style_precedence() {
+        let mut cfg = bashmenu_core::BashMenuConfig {
+            theme: "custom".to_string(),
+            ..Default::default()
+        };
+        cfg.settings.spinner_style = Some("dots".to_string());
+
+        let mut themes = std::collections::HashMap::new();
+        let custom_theme = bashmenu_core::Theme {
+            spinner_style: Some("moon".to_string()),
+            ..Default::default()
+        };
+        themes.insert("custom".to_string(), custom_theme);
+
+        // CLI override wins over theme and settings
+        assert_eq!(
+            resolve_spinner_style(Some("clock"), &cfg, &themes),
+            Ok(bashmenu_tui::SpinnerStyle::Clock)
+        );
+        // Invalid CLI override returns Err
+        assert_eq!(
+            resolve_spinner_style(Some("bogus"), &cfg, &themes),
+            Err("bogus".to_string())
+        );
+        // Active theme overrides settings
+        assert_eq!(
+            resolve_spinner_style(None, &cfg, &themes),
+            Ok(bashmenu_tui::SpinnerStyle::Moon)
+        );
+        // Falls back to settings.spinner_style when theme has no override
+        cfg.theme = "missing".to_string();
+        assert_eq!(
+            resolve_spinner_style(None, &cfg, &themes),
+            Ok(bashmenu_tui::SpinnerStyle::Dots)
+        );
+        // Falls back to Braille when neither theme nor settings specifies one
+        cfg.settings.spinner_style = None;
+        assert_eq!(
+            resolve_spinner_style(None, &cfg, &themes),
+            Ok(bashmenu_tui::SpinnerStyle::Braille)
+        );
     }
 }

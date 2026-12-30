@@ -94,7 +94,7 @@ interactive: true
 | `title` | `string` | Filename | Modal header title (supports static placeholders). |
 | `width` | `int` or `N%` | `80%` | Window width in columns or terminal percentage (`1..=100`). |
 | `height` | `int` or `N%` | `75%` | Window height in rows or terminal percentage (`1..=100`). |
-| `refresh` | `int` or `"Ns"` | — | Positive auto-refresh interval in seconds (`0`, negative, `false`, or invalid disables). |
+| `refresh` | `int` or `"Ns"` | — | Positive auto-refresh interval in seconds (`0`, negative, `false`, `off`, `none`, or invalid disables). |
 | `refresh_action` | `string` | First `{run:...}` | Reserved script block ID run on each auto-refresh tick (leading `#` trimmed). |
 | `vars` | `map` | `{}` | Read-only scalar parameter defaults exposed as `{var:<name>}` and `BASHMENU_VAR_<UPPER_SNAKE>`. |
 
@@ -105,12 +105,14 @@ When `refresh` is set (positive seconds such as `5` or `"10s"`; `0`, negative
 values, `false`, or invalid strings disable auto-refresh), BashMenu runs
 `refresh_action`—or the first `{run:...}` directive on the current page,
 falling back to page `0`—in the background without blocking the modal,
-appending `--auto-refresh` to its arguments. Background refreshes allow
-`--ui-rpc-set-var`, `--ui-rpc-set-content`, `--ui-rpc-toast`, and
-`--ui-rpc-placeholder`, reject disruptive calls (`--ui-rpc-param`,
-`--ui-rpc-message`, `--ui-rpc-clipboard-copy`, `--ui-rpc-goto`) with
-`ok: false, cancelled: true`, and cancel in-flight child processes cleanly
-if you close the modal or trigger a user action.
+appending `--auto-refresh` to its arguments. While a refresh tick runs, the
+modal title bar displays `<spinner> Refreshing...` using the active
+`spinner_style`. Background refreshes allow `--ui-rpc-set-var`,
+`--ui-rpc-set-content`, `--ui-rpc-toast`, and `--ui-rpc-placeholder`, reject
+disruptive calls (`--ui-rpc-param`, `--ui-rpc-message`,
+`--ui-rpc-clipboard-copy`, `--ui-rpc-goto`) with `ok: false, cancelled: true`,
+and cancel in-flight child processes cleanly if you close the modal or trigger
+a user action.
 
 ---
 
@@ -162,6 +164,7 @@ Displays the current value of widget or variable `<name>` and updates live
 when widgets change or a script calls `--ui-rpc-set-var`. Escape a literal
 placeholder with double braces (`{{id:name}}`).
 
+<a id="imh-vars"></a>
 ### Read-Only Parameters (`{var:<name>}`)
 
 Declare reusable, read-only parameters for `[IMH]` single-page apps (SPAs)
@@ -185,6 +188,16 @@ Hyphens and underscores normalize identically in lowercase (for example,
 - **Script environment:** Every `bashmenu-<lang>` and `<script>` block
   receives `BASHMENU_VARS_JSON` (a JSON object of all resolved parameters) and
   individual `BASHMENU_VAR_<UPPER_SNAKE>` environment variables (NUL-stripped).
+- **Auto-exposed frontmatter keys:** The 6 known top-level frontmatter keys
+  (`title`, `width`, `height`, `interactive`, `refresh`, `refresh_action`) are
+  automatically exposed as `{var:<name>}` (and in `BASHMENU_VARS_JSON` /
+  `BASHMENU_VAR_<UPPER_SNAKE>`). Caller overrides (`--var`, `<body data-*>`, or
+  `bashmenu.mnu` `vars:`) update both live modal behavior and `{var:<name>}` in
+  sync—for example, `--var refresh=0` (`false`/`off`/`none`) disables
+  auto-refresh and `--var width=90` resizes the modal. `interactive` remains
+  strictly read-only, and caller-supplied `--var title=...` is never
+  macro-expanded. `defaults/imh/gh-actions.md` uses `# {var:title}` and
+  `{var:refresh}s`.
 - **Bundled example:** `defaults/imh/dashboard_classic.html` declares
   `vars: { proc_limit: 8, proc_sort: cpu }` and reads `{var:proc_sort}`,
   `{var:proc_limit}`, `BASHMENU_VAR_PROC_SORT`, and `BASHMENU_VAR_PROC_LIMIT`.
@@ -198,7 +211,7 @@ replace the default footer `[ OK ]` button.
 | :--- | :--- | :--- |
 | `submit` *(default)* | `Submit` | Runs optional `action`, then advances past `{page}` / `{clear}` or closes (exit `0`). |
 | `ok` | `OK` | Same as `submit`. |
-| `action` (`button`, `run`) | `Run` | Runs `action` in-place and stays on the current page. |
+| `action` (`button`, `run`) | `Run` | Runs `action` in-place while keeping the modal visible (suspends lazily only for `--ui-rpc-param` / `--ui-rpc-message`; resets auto-refresh timer). |
 | `back` | `Back` | Runs optional `action`, then moves to the previous page. |
 | `forward` (`next`) | `Next` | Runs optional `action`, then moves to the next page. |
 | `clipboard-copy` | `Copy` | Copies `data="..."` to clipboard and shows a toast (plus optional `action`). |
@@ -231,6 +244,44 @@ and form elements:
 - `<section id="..." title="...">` for multi-page navigation.
 - `<form>`, `<fieldset>`, `<row>`, `<col>`, alignment attributes, and
   `dir="rtl"` right-to-left layout support.
+- **Aligned & directional container blocks:** Multi-line and single-line
+  containers accept `align="left|center|right|start|end"` (`middle` aliases
+  `center`; `style="text-align: ..."` supported) and `dir="ltr|rtl"` on
+  `<div>`, `<p>`, `<center>` (defaults to `center`), `<blockquote>`, `<form>`
+  (preserving its `action` attribute, or inheriting an outer form's action),
+  `<header>`, `<footer>`, `<aside>`, `<nav>`, and `<main>`. Single-line aligned
+  headings (`<h1>`–`<h6>`) also accept `align` and `dir`. Multi-line
+  containers apply alignment and direction to nested child blocks, and nested
+  `dir` containers preserve the outer `align` (for example, `<div dir="rtl">`
+  inside `<div align="center">` stays centered). Single-line text wrappers such
+  as `<center>`, `<p align="...">`, and `<div align="...">` preserve inline
+  HTML tags inside them (such as `<spinner>`, `<b>`, `<i>`, and `<font>`).
+  Single-line aligned containers wrapping interactive controls (such as
+  `<div align="center"><button type="ok">Go</button></div>`) and button rows
+  inside aligned containers align left, center, or right accordingly. Fenced
+  code blocks (`` ``` `` or `~~~`) inside multi-line containers do not skew
+  nesting depth.
+- **`<row>` & `<col>` alignment:** `<row>` accepts `gap`, `stack-below` (alias
+  `stack_below`), `dir="ltr|rtl"`, `align`, and `valign="top|middle|bottom"`
+  (`center` aliases `middle`; `style="vertical-align: ..."` supported). `<col>`
+  accepts `width`, `align`, and `valign`. Side-by-side columns pad shorter
+  columns vertically relative to the tallest sibling (default `top`) and shift
+  focusable widget positions so keyboard scrolling and mouse clicks stay
+  accurate. Alignment on `<row>` and `<col>` stays scoped to that `<row>`'s
+  columns and never bleeds into nested `<row>` containers (each nested `<row>`
+  starts fresh unless it declares its own alignment). On narrow screens where
+  columns stack vertically, `valign` has no vertical slack to pad, while
+  `align` still applies.
+- **Inline loading spinners:** Both BBCode (`[spinner]`, `[spinner=<style>]`,
+  `[spinner style="<style>"]`, and `[spinner=<style>]Label[/spinner]`; see
+  [macros.md — BBCode](macros.md#bbcode)) and inline HTML (`<spinner>`,
+  `<spinner style="<style>" />`, and
+  `<spinner style="<style>">Label</spinner>`) render animated monochrome frames
+  in paragraphs, headings, and Markdown table cells. Inline HTML inserts a space before the label and avoids stray spaces
+  before closing punctuation (`)`, `]`, `}`, `,`, `.`, `;`, `:`, `!`, `?`);
+  omitted or unrecognized `style` uses `braille` (see
+  [bashmenu.md — Spinners](bashmenu.md#spinner)). The event loop ticks at the
+  spinner cadence only while a busy or inline spinner is active.
 - `<script lang="bash" id="...">` (or `python`, `js`, etc.) for reserved
   on-demand handlers.
 - Form submissions export both individual widget environment variables and a
@@ -243,10 +294,26 @@ and form elements:
   real Markdown links (such as `[red](https://example.com)`) stay intact.
   Non-breaking spaces (`\u{00A0}`) are preserved as non-breakable characters
   for columnar alignment.
+- **Multi-line table cells & Unicode fonts:** Markdown table cells treat
+  `<br>`, `<br/>`, `<br />`, and hard line breaks as real multi-line breaks
+  (in both `[IMH]` and `bmpager`), and `[IMH]` preserves active BBCode and
+  `[font=<name>]` formatting across `<br/>` breaks inside a cell. All **25
+  Unicode font styles** (`[font=<name>]` / `[ufont=<name>]` and
+  `<font face="<name>">` / `font="<name>"`) are supported; see
+  [macros.md — Unicode Font Styles](macros.md#unicode-fonts).
 - Full-screen experimental dashboards in `defaults/imh/` (synced to `{imh}` /
   `~/.config/bashmenu/imh/` via `--update-imh`): `dashboard_classic.html`
   (single-page command center), `dashboard_tabs.html` (4-tab console), and
   `dashboard_compact.md` (single-page Markdown snapshot).
+- Modal workflow monitor in `defaults/imh/gh-actions.md`: `78%`×`65%` popup
+  (`interactive: true`, `refresh: 10`) wrapping the `gh-actions` plugin with a
+  live `Repo` input, `Rollouts` vs. `All` radio toggle, and `Refresh Now` /
+  `Close` buttons.
+- Interactive demo & diagnostics in `defaults/imh/`: `environment.md`
+  (collects OS, terminal, color mode, Rust, and BashMenu version for bug
+  reports with clipboard copy) and `playground.md` (multi-page demo of
+  `{run:}`, `{input}`, `{radio}`, `{checkbox}`, masked input, UI-RPC
+  write-back, and `{clear}`).
 
 ---
 
@@ -300,7 +367,11 @@ During background `refresh:` ticks (`--auto-refresh`), only
 `--ui-rpc-placeholder` are permitted; `--ui-rpc-param`, `--ui-rpc-message`,
 `--ui-rpc-clipboard-copy`, and `--ui-rpc-goto` return
 `ok: false, cancelled: true` and are skipped. In-flight background refreshes
-are cancelled cleanly if you close the modal or trigger a user action.
+are cancelled cleanly if you close the modal or trigger a user action. Manual `type="action"` button runs keep the modal visible on screen with
+`<spinner> Running...` in the modal title bar, updating fields, content, and
+toasts live in place; they suspend lazily only when a script invokes
+`--ui-rpc-param` or `--ui-rpc-message`, and reset the auto-refresh timer upon
+completion.
 
 ---
 

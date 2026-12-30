@@ -40,14 +40,14 @@ BashMenu-RS is structured as a multi-crate Cargo workspace:
 | :--- | :--- | :--- |
 | `crates/bashmenu-core` | Shared Library | Core data models, Serde loaders, 6-tier macro interpolation, glyph resolution, and notebook management. |
 | `crates/bashmenu-tui` | Reusable TUI | Ratatui widgets, custom borders, drop shadows, 2D color/ASCII pickers, wallpaper compositing, and screen transitions. |
-| `crates/bashmenu-cli` | Binary (`bashmenu`, `bm`) | The primary terminal menu event loop, process supervisor, and screensaver engine. |
+| `crates/bashmenu-cli` | Binary (`bashmenu`, `bm`, `bm-kitty`) | The primary terminal menu event loop, process supervisor, screensaver engine, and standalone `bm-kitty` terminal/PTY shortcut proxy. |
 | `crates/menuedit-cli` | Binary (`menuedit`, `shortcutedit`) | Visual menu hierarchy and leader keyboard chord editor. |
 | `crates/themeedit-cli` | Binary (`themeedit`) | Visual split-screen theme and palette editor. |
 | `crates/bashedit-cli` | Binary (`bashedit`) | Standalone text editor with Unicode buffer and colocated swap files (`.<file>.swp`). |
 | `crates/bmpager-cli` | Binary (`bmpager`) | Terminal pager with Markdown rendering and OSC 8 hyperlinks. |
 | `crates/cheat-cli` | Binary (`cheat`) | Interactive cheatsheet search engine and Markdown viewer. |
 | `crates/ymlcheck-cli` | Binary (`ymlcheck`) | Schema validation CLI for YAML configuration and themes. |
-| `scripts/` | Shell Tools | Companion helper scripts and extension utilities. |
+| `defaults/scripts/` | Shell Tools | Companion helper scripts and extension utilities. |
 
 ---
 
@@ -173,16 +173,19 @@ Quick summary:
 
 ## Branching & Release Cycle
 
-BashMenu-RS uses a **`dev` → `main` two-branch model** and
+BashMenu-RS uses an **`exp` → `dev` → `main` three-branch model** and
 [Semantic Versioning](https://semver.org/):
 
 - **`main` is the stable release branch:** `main` strictly tracks published
   releases so users cloning the default branch always receive the latest
   stable version.
-- **`dev` is the active integration branch:** Feature, bug-fix, dependency, and
-  unreleased-feature documentation PRs branch from and target **`dev`**. Code
-  PRs merged into `dev` pass full CI checks (Linux, macOS, Windows, and
-  ShellCheck).
+- **`dev` is the active integration branch:** Reviewed feature, bug-fix,
+  dependency, and unreleased-feature documentation PRs merge into **`dev`**.
+  Code PRs merged into `dev` pass full CI checks (Linux, macOS, Windows, and
+  ShellCheck) and update the rolling `nightly` pre-release.
+- **`exp` is the experimental/testing branch:** Active work batches land on
+  **`exp`** first (feeding the manually dispatched `testing` pre-release) for
+  live verification and a batched doc-sync pass before promoting into `dev`.
 - **Weekly Friday Evening Release PRs:** Every Friday at `23:00 UTC` (6:00 PM
   EST / 7:00 PM EDT),
   [`.github/workflows/weekly-release.yml`](.github/workflows/weekly-release.yml)
@@ -212,10 +215,10 @@ automated sync workflow in
   `docs/*`, `assets/docs/*`) automatically fast-track `Build, Test & Lint`
   without compiling Rust and skip macOS/Windows runners. Branch protection and
   `ShellCheck Lint` remain intact.
-- **HTML Caveat:** `defaults/layouts/*.html` and `assets/imh_demo.html` are
-  *not* treated as docs-only because the Rust layout and IMH engines parse
-  them; edits to those files always run full CI. Static `.html` documentation
-  inside `docs/` or `assets/docs/` is fast-tracked.
+- **HTML Caveat:** `defaults/layouts/*.html` and `defaults/imh/*` (such as
+  `defaults/imh/imh_demo.html`) are *not* treated as docs-only because the Rust
+  layout and IMH engines parse them; edits to those files always run full CI.
+  Static `.html` documentation inside `docs/` or `assets/docs/` is fast-tracked.
 - **Targeting `main` vs. `dev` for Docs:**
   - **Published release fixes:** For immediate documentation or typo fixes on
     the current release, branch from **`main`** (e.g., `docs/fix-readme`) and

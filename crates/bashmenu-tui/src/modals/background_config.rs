@@ -148,6 +148,8 @@ pub struct BackgroundConfigModal {
     preserved_background_type: Option<String>,
     /// Preserved gradient configuration from existing config
     preserved_gradient: Option<GradientConfig>,
+    /// Preserved background renderer preference (`pixel` / `ansi` / `auto`)
+    preserved_renderer: Option<String>,
 }
 
 impl BackgroundConfigModal {
@@ -195,6 +197,7 @@ impl BackgroundConfigModal {
             fallback_image_input: TextInput::new(initial_fallback_img),
             preserved_background_type: cfg.background_type.clone(),
             preserved_gradient: cfg.gradient.clone(),
+            preserved_renderer: cfg.renderer.clone(),
         }
     }
 
@@ -326,6 +329,7 @@ impl BackgroundConfigModal {
             clustering,
             quantization,
             mode,
+            renderer: self.preserved_renderer.clone(),
         }
     }
 
@@ -1101,5 +1105,25 @@ fn render_text_input_field(
             cell.set_char(ch);
             cell.set_style(cell_style);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_background_config_modal_preserves_renderer() {
+        let orig = WallpaperConfig {
+            enabled: true,
+            background_type: Some("gradient".to_string()),
+            gradient: Some(GradientConfig::default()),
+            renderer: Some("ansi".to_string()),
+            ..WallpaperConfig::default()
+        };
+        let modal = BackgroundConfigModal::new(Some(&orig));
+        let rebuilt = modal.build_config();
+        assert_eq!(rebuilt.renderer.as_deref(), Some("ansi"));
+        assert_eq!(rebuilt.background_type.as_deref(), Some("gradient"));
     }
 }
