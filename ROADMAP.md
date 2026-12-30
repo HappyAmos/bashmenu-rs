@@ -195,3 +195,87 @@ script syntax errors are caught before runtime:
     opt-in flag because `perl -c` executes `BEGIN` and `use` blocks.
 - **CI integration:** Run `ymlcheck --imh defaults/imh/*` in GitHub Actions so
   broken bundled IMH documents fail CI automatically.
+
+---
+
+## 6. Folder-Based Markdown Notebooks, Joplin Parity & Cloud Sync
+
+Notebooks currently live inside monolithic YAML files (such as `notes.yml`).
+Moving each notebook to a plain folder of Markdown files makes notes easier to
+browse, back up, edit with any tool, and sync safely across machines without
+locking your writing into a custom database. Storage design comes first; cloud
+sync sits cleanly on top as a separate, optional layer.
+
+### 1. Forward-Thinking Storage (`Folder = Notebook`, `.md = Note`)
+
+- **One folder per notebook:** Replace monolithic `notes.yml` files with a root
+  `notebooks/` directory holding one folder per notebook (for example,
+  `Programming/`, `Home/`, and `Shopping/`), where each note is its own `.md`
+  file.
+- **Per-notebook `.notebook.yml`:** Store notebook-level metadata inside each
+  folder, including the display title, default sort order, and future
+  per-notebook sync settings.
+- **Sidecar `attachments/` folder:** Keep images and attached files in an
+  `attachments/` folder next to the notes, referenced with standard Markdown
+  links such as `![alt](attachments/photo.png)`. Preview attachments with
+  BashMenu's pixel/ANSI renderer or open them with `xdg-open`—never embed
+  base64 data directly inside note text.
+- **Standard YAML frontmatter (`---`) per note:** Store note metadata at the
+  top of each `.md` file:
+  - `id`: Stable universally unique identifier (UUID) that stays attached even
+    if a note is renamed or moved.
+  - `title`: Human-readable display title (preserving leading-`#` pinning while
+    keeping sanitized, cross-platform filenames on disk).
+  - `created`: Immutable UTC ISO-8601 creation timestamp.
+  - `modified`: UTC ISO-8601 timestamp updated only when note content or
+    metadata changes.
+  - `icon`: Optional leading icon or glyph.
+  - `deleted_at`: Soft-delete marker (tombstone) timestamp so deletions sync
+    safely across multiple machines instead of silently reappearing.
+
+### 2. Joplin Compatibility Target & Markdown Ecosystem Parity
+
+- **Joplin as the primary open-source standard:** Treat **Joplin** as our gold
+  standard for note compatibility:
+  - CommonMark Markdown note bodies (headings, `- [ ]` checklists, tables, and
+    fenced code blocks).
+  - Matching UTC `created` / `modified` timestamps and sidecar attachment
+    links.
+  - Clean Markdown + YAML frontmatter import and export parity.
+  - An optional **Joplin Local Data API (`localhost:41184`)** bridge for users
+    who already run Joplin locally.
+- **Broader Markdown ecosystem alignment:** The folder-of-Markdown layout also
+  matches **Nextcloud Notes**, **OpenCloud Notes**, and **Obsidian** out of the
+  box. Plain `.md` files without YAML frontmatter fall back gracefully to using
+  the filename as the note title.
+
+### 3. Lossless Migration Path (`notes.yml` → Folder + `.md`)
+
+- **Dual-read loader:** Update `bashmenu-core` (`notebook.rs`) and plugins
+  (`notes-digest`) to read both legacy single-file `*.yml` notebooks and new
+  folder-based `.md` notebooks seamlessly with zero breaking changes.
+- **Safe migrator (CLI + in-app prompt):** Convert legacy `*.yml` notebooks
+  into `<Notebook>/*.md` plus `.notebook.yml`, generating stable UUIDs and UTC
+  timestamps while preserving each original file as `*.yml.bak`.
+- **Default cutover:** Once the migration path is thoroughly validated, create
+  all new notebooks in the folder-based `.md` format by default.
+
+### 4. Decoupled Cloud Sync & Future Clients (Follow-On Layer)
+
+Storage comes first, and transport/sync stays cleanly decoupled from the
+on-disk format. Once the folder-based schema is in place, add optional
+per-notebook, local-first async sync directly against official vendor APIs with
+zero third-party middleman and `$0` sandboxed scopes:
+
+- **Self-hosted & commercial cloud backends:**
+  - **Nextcloud / OpenCloud** via WebDAV and the Notes REST API.
+  - Bonus commercial storage targets using least-privilege app scopes:
+    **Google Drive** (`drive.file`), **OneDrive** (App Folder), and **Dropbox**
+    (App Folder).
+- **Safe conflict handling:** Reconcile edits across machines using each note's
+  `id`, UTC `modified` timestamp, and `deleted_at` tombstone, saving conflict
+  copies whenever two devices edit the same note offline instead of silently
+  overwriting work.
+- **Shared core for future clients:** Reuse `bashmenu-core` as the foundation
+  for future **macOS** and **Android** clients reading and syncing the exact
+  same folder-and-Markdown layout.
