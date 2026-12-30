@@ -40,6 +40,7 @@
 | `terminal_radar.sh` | Terminal weather radar viewer (no terminfo dependency: uses `\033[H\033[2J` and `stty size`; runs via `exec_mode: kitty_console` in the default menu). |
 | `unicode.sh` | Interactive Unicode Block Explorer. |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux (pure POSIX `awk` reads `settings.browser` with no `python3`/`PyYAML`; `--tty` prefers `terminal-browser`, `brow6el`, and `carbonyl` before `www-browser` and text-only browsers). |
+| `yamlfoldermenuconvert.sh` | Zero-dependency helper converting legacy YAML `*.yml`/`*.yaml` notebooks into folder-based Markdown notebooks (`notebooks/<Title>/*.md` + `.notebook.yml`), saving `*.bak` backups and updating `{notebooks_dir}/notes.yml` references in `bashmenu.mnu` when run with no arguments. |
 
 ### Non-Destructive Updates (Scripts, Templates, Layouts, Plugins, IMH & Fonts)
 

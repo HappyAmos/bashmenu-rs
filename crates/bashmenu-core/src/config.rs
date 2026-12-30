@@ -1340,16 +1340,13 @@ pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Re
         })?;
     }
 
+    let notebooks_src = defaults_dir.join("notebooks");
     let notebooks_dst = local_dir.join("notebooks");
-    fs::create_dir_all(&notebooks_dst).map_err(|e| BashMenuError::Io {
-        path: notebooks_dst.clone(),
-        source: e,
-    })?;
-    let notes_src = defaults_dir.join("notes.yml");
-    let notes_dst = notebooks_dst.join("notes.yml");
-    if !notes_dst.exists() && notes_src.is_file() {
-        fs::copy(&notes_src, &notes_dst).map_err(|e| BashMenuError::Io {
-            path: notes_dst,
+    if notebooks_src.is_dir() {
+        copy_dir_no_clobber(&notebooks_src, &notebooks_dst)?;
+    } else {
+        fs::create_dir_all(&notebooks_dst).map_err(|e| BashMenuError::Io {
+            path: notebooks_dst,
             source: e,
         })?;
     }
@@ -1917,7 +1914,7 @@ mod tests {
         assert!(full_dir.join("scripts").is_dir() && !full_dir.join("scripts").is_symlink());
         assert!(full_dir.join("templates").is_dir() && !full_dir.join("templates").is_symlink());
         assert!(
-            full_dir.join("notebooks/notes.yml").is_file()
+            full_dir.join("notebooks/Notes/.notebook.yml").is_file()
                 && !full_dir.join("notebooks").is_symlink()
         );
         let full_cfg = load_config(full_dir.join("bashmenu.yml")).unwrap();
@@ -2024,7 +2021,7 @@ settings:
         let thm_p = tmp.join("bashmenu.themes");
         let mnu_p = tmp.join("bashmenu.mnu");
         let sc_p = tmp.join("shortcuts.yml");
-        let nb_p = tmp.join("notes.yml");
+        let nb_p = tmp.join("Notes");
 
         struct NoSaveGuard;
         impl Drop for NoSaveGuard {
@@ -2053,16 +2050,7 @@ settings:
             Err(BashMenuError::NoSaveMode)
         ));
         assert!(matches!(
-            crate::save_notebook(
-                &nb_p,
-                &crate::NotebookSchema {
-                    notebook: crate::NotebookData {
-                        title: "Test".to_string(),
-                        format: "markdown".to_string(),
-                        notes: Vec::new(),
-                    },
-                }
-            ),
+            crate::save_notebook(&nb_p, &crate::Notebook::new("Test")),
             Err(BashMenuError::NoSaveMode)
         ));
 

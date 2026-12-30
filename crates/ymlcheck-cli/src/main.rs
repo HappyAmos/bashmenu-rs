@@ -280,7 +280,7 @@ struct Cli {
     #[arg(short = 's', long = "shortcuts", alias = "shortcut")]
     shortcuts: bool,
 
-    /// Validate as a notebook file (notes.yml)
+    /// Validate as a folder-based Markdown notebook directory
     #[arg(short = 'n', long = "notebook", alias = "notes")]
     notebook: bool,
 
@@ -1300,36 +1300,53 @@ fn validate_locale_file(path: &Path) -> bool {
     passed
 }
 
-/// Validates a `notes.yml` notebook file against `NotebookSchema`.
+/// Validates a folder-based Markdown notebook directory (`.notebook.yml` + `*.md`).
 fn validate_notebook_file(path: &Path) -> bool {
-    println!("Validating notebook file {}...", path.display());
+    println!("Validating notebook directory {}...", path.display());
+    if !path.is_dir() {
+        println!(
+            "\n[ERROR] Expected a folder-based notebook directory, found a file: {}",
+            path.display()
+        );
+        return false;
+    }
     let nb = match load_notebook(path) {
         Ok(n) => n,
         Err(e) => {
-            println!("\n[ERROR] Notebook File is Malformed: {}", e);
+            println!("\n[ERROR] Notebook is Malformed: {}", e);
             return false;
         }
     };
 
     let mut errors = Vec::new();
-    if nb.notebook.title.trim().is_empty() {
-        errors.push("'notebook.title' cannot be empty".to_string());
+    if nb.meta.title.trim().is_empty() {
+        errors.push("'.notebook.yml': 'title' cannot be empty".to_string());
     }
-    let notes = get_notes(&nb);
-    if notes.len() != nb.notebook.notes.len() {
-        errors.push(format!(
-            "'notebook.notes' contains {} malformed note entry/entries",
-            nb.notebook.notes.len().saturating_sub(notes.len())
-        ));
-    }
-    for (idx, note) in notes.iter().enumerate() {
+    let mut seen_ids = HashSet::new();
+    let mut seen_live_titles = HashSet::new();
+    for (idx, note) in nb.notes.iter().enumerate() {
+        let label = note.filename.as_deref().unwrap_or("note");
+        if let Some(ref fm_err) = note.frontmatter_error {
+            errors.push(format!("'{}': {}", label, fm_err));
+        }
         if note.title.trim().is_empty() {
             errors.push(format!(
-                "'notebook.notes[{}]': note title cannot be empty",
-                idx
+                "'{}' (#{}): note title cannot be empty",
+                label, idx
+            ));
+        } else if note.deleted_at.is_none() && !seen_live_titles.insert(note.title.clone()) {
+            errors.push(format!(
+                "'{}': duplicate live note title '{}'",
+                label, note.title
             ));
         }
+        if let Some(ref id) = note.id {
+            if !seen_ids.insert(id.clone()) {
+                errors.push(format!("'{}': duplicate note id '{}'", label, id));
+            }
+        }
     }
+    let live_count = get_notes(&nb).len();
 
     if !errors.is_empty() {
         println!(
@@ -1343,9 +1360,8 @@ fn validate_notebook_file(path: &Path) -> bool {
     }
 
     println!(
-        "SUCCESS: Notebook file is valid ({} note(s), title: '{}')!",
-        notes.len(),
-        nb.notebook.title
+        "SUCCESS: Notebook is valid ({} note(s), title: '{}')!",
+        live_count, nb.meta.title
     );
     true
 }
@@ -1676,10 +1692,16 @@ items:
         .unwrap();
         assert!(!validate_menu_file(&bad_mnu));
 
-        let good_nb = dir.join("notes.yml");
+        let good_nb = dir.join("Notes");
+        fs::create_dir_all(&good_nb).unwrap();
         fs::write(
-            &good_nb,
-            "notebook:\n  title: Notes\n  format: markdown\n  notes:\n    - Hi:\n        type: note\n        content: hello\n",
+            good_nb.join(".notebook.yml"),
+            "title: Notes\nformat: markdown\nsort: alpha\n",
+        )
+        .unwrap();
+        fs::write(
+            good_nb.join("hi.md"),
+            "---\nid: 11111111-1111-4111-8111-111111111111\ntitle: Hi\ncreated: 2026-01-01T00:00:00Z\nmodified: 2026-01-01T00:00:00Z\n---\n\nhello\n",
         )
         .unwrap();
         assert!(validate_notebook_file(&good_nb));

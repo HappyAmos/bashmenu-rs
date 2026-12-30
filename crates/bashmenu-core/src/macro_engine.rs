@@ -23,7 +23,8 @@ pub enum RuntimePathMode {
     #[default]
     Standard,
     /// Repository isolation mode (`--repo`): `{dev_dir}` is `dev_dir`,
-    /// `{config_dir}` and `{notebooks_dir}` resolve to `{dev_dir}/defaults`.
+    /// `{config_dir}` resolves to `{dev_dir}/defaults`, and `{notebooks_dir}`
+    /// resolves to `{dev_dir}/defaults/notebooks`.
     Repo {
         /// Repository root directory (`{dev_dir}`).
         dev_dir: PathBuf,
@@ -421,16 +422,9 @@ impl<'a> MacroContext<'a> {
         }
     }
 
-    /// Returns `{notebooks_dir}`:
-    /// - `{config_dir}` (`{defaults_dir}`) when `--repo` mode is active
-    /// - `{config_dir}/notebooks` otherwise (standard and `--local`)
+    /// Returns `{notebooks_dir}` (`{config_dir}/notebooks`).
     pub fn notebooks_dir(&self) -> PathBuf {
-        let cfg_dir = self.effective_config_dir();
-        if self.repo_mode {
-            cfg_dir
-        } else {
-            cfg_dir.join("notebooks")
-        }
+        self.effective_config_dir().join("notebooks")
     }
 
     /// Returns `{layouts_dir}` (`{config_dir}/layouts`).
@@ -4811,7 +4805,7 @@ mod tests {
         );
         assert_eq!(
             interpolate_placeholders("{notebooks_dir}", &repo_ctx),
-            "/repo/bashmenu-rs/defaults"
+            "/repo/bashmenu-rs/defaults/notebooks"
         );
         assert_eq!(
             interpolate_placeholders("{shortcuts_file}", &repo_ctx),

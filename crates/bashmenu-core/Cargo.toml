@@ -17,3 +17,4 @@ anyhow = { workspace = true }
 libc = { workspace = true }
 syntect = { workspace = true }
 zip = { workspace = true }
+uuid = { workspace = true }

@@ -582,7 +582,7 @@ help:
     | {{assets}} | Alias de {{assets_dir}} | {assets} |
     | {{cache_dir}} | Ruta del directorio de caché ({{home}}/.cache/bashmenu) | {cache_dir} |
     | {{cache}} | Alias de {{cache_dir}} | {cache} |
-    | {{notebooks_dir}} | Ruta del directorio de cuadernos ({{config_dir}}/notebooks, o {{config_dir}} con --repo) | {notebooks_dir} |
+    | {{notebooks_dir}} | Ruta del directorio de cuadernos ({{config_dir}}/notebooks) | {notebooks_dir} |
     | {{notebooks}} | Alias de {{notebooks_dir}} | {notebooks} |
     | {{fonts_dir}} | Directorio de fuentes de usuario o sistema más adecuado | {fonts_dir} |
     | {{fonts}} | Alias de {{fonts_dir}} | {fonts} |
@@ -910,7 +910,7 @@ cli:
     config: "Validar como archivo de configuración (bashmenu.yml)"
     menu: "Validar como archivo de estructura de menú (bashmenu.mnu)"
     shortcuts: "Validar como archivo de atajos de teclado (shortcuts.yml)"
-    notebook: "Validar como archivo de cuaderno (notes.yml)"
+    notebook: "Validar como directorio de cuaderno Markdown"
     cheat: "Validar como archivo de configuración de cheat (cheat.yml)"
     layout: "Validar como plantilla HTML de diseño de menú (layouts/*.html)"
     imh: "Validar como documento Markdown/HTML interactivo (imh/*.md, imh/*.html)"

@@ -203,6 +203,7 @@ dependencies = [
  "syntect",
  "thiserror 2.0.21",
  "unicode-width",
+ "uuid",
  "zip",
 ]
 

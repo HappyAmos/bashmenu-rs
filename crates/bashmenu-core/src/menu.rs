@@ -1346,9 +1346,9 @@ mod tests {
             // First item is a divider
             assert!(menu.items[0].is_divider());
 
-            // Second item is "Notes [{notebooks_dir}/notes.yml]"
+            // Second item is "Notes [{notebooks_dir}/Notes]"
             let notes_item = &menu.items[1];
-            assert_eq!(notes_item.label, "Notes [{notebooks_dir}/notes.yml]");
+            assert_eq!(notes_item.label, "Notes [{notebooks_dir}/Notes]");
             assert_eq!(notes_item.r#type, MenuItemType::Notebook);
 
             // Submenu item is "Applications"

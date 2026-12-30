@@ -482,7 +482,7 @@ fn test_bbcode_placeholder_and_right_aligned_brackets() {
     }
     assert!(found_notes_line, "Notes line must be rendered");
 
-    // Verify --repo mode expands {notebooks_dir}/notes.yml to {defaults_dir}/notes.yml in MenuView
+    // Verify --repo mode expands {notebooks_dir}/notes.yml to {defaults_dir}/notebooks/notes.yml in MenuView
     let prev_mode = bashmenu_core::get_runtime_path_mode();
     bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
         dev_dir: std::path::PathBuf::from("/repo/bm"),
@@ -497,8 +497,8 @@ fn test_bbcode_placeholder_and_right_aligned_brackets() {
         }
         if line_str.contains("Notes") {
             assert!(
-                line_str.contains("/repo/bm/defaults/notes.yml]"),
-                "Repo mode must expand {{notebooks_dir}} to {{defaults_dir}}: {}",
+                line_str.contains("/repo/bm/defaults/notebooks/notes.yml]"),
+                "Repo mode must expand {{notebooks_dir}} to {{defaults_dir}}/notebooks: {}",
                 line_str
             );
             found_repo_notes = true;

@@ -83,7 +83,7 @@ fn test_parse_production_bashmenu_mnu() {
 
     // Item 1 is notebook
     let notes_item = &menu.items[1];
-    assert_eq!(notes_item.label, "Notes [{notebooks_dir}/notes.yml]");
+    assert_eq!(notes_item.label, "Notes [{notebooks_dir}/Notes]");
     assert_eq!(notes_item.r#type, MenuItemType::Notebook);
 
     // Item 3 is submenu

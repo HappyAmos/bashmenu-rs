@@ -583,7 +583,7 @@ help:
     | {{assets}} | اسم بديل لـ {{assets_dir}} | {assets} |
     | {{cache_dir}} | مسار مجلد التخزين المؤقت ({{home}}/.cache/bashmenu) | {cache_dir} |
     | {{cache}} | اسم بديل لـ {{cache_dir}} | {cache} |
-    | {{notebooks_dir}} | مسار مجلد دفاتر الملاحظات ({{config_dir}}/notebooks أو {{config_dir}} مع --repo) | {notebooks_dir} |
+    | {{notebooks_dir}} | مسار مجلد دفاتر الملاحظات ({{config_dir}}/notebooks) | {notebooks_dir} |
     | {{notebooks}} | اسم بديل لـ {{notebooks_dir}} | {notebooks} |
     | {{fonts_dir}} | أنسب مجلد خطوط للمستخدم أو النظام | {fonts_dir} |
     | {{fonts}} | اسم بديل لـ {{fonts_dir}} | {fonts} |
@@ -911,7 +911,7 @@ cli:
     config: "التحقق كملف إعدادات (bashmenu.yml)"
     menu: "التحقق كملف بنية قائمة (bashmenu.mnu)"
     shortcuts: "التحقق كملف اختصارات لوحة مفاتيح مخصصة (shortcuts.yml)"
-    notebook: "التحقق كملف دفتر ملاحظات (notes.yml)"
+    notebook: "التحقق كمجلد دفتر ملاحظات Markdown"
     cheat: "التحقق كملف إعدادات cheat (cheat.yml)"
     layout: "التحقق كقالب HTML لتخطيط القائمة (layouts/*.html)"
     imh: "التحقق كمستند Markdown/HTML تفاعلي (imh/*.md، imh/*.html)"

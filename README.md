@@ -589,10 +589,12 @@ and BBCode.
 
 ![Notebooks](assets/images/notebook.png)
 
-This is a notebook. Notebooks are just YAML files. They can hold as many
-individual notes as you like, and you can have as many notebooks as you want.
-Notes use Markdown for formatting. When you first open a note, it's in View
-mode, where you can toggle checkboxes (`Space`, or click once to focus and
+This is a notebook. Each notebook is a folder of plain Markdown (`.md`) files
+with optional YAML frontmatter and a `.notebook.yml` metadata file. You can
+keep as many notes and notebooks as you like, and drop plain `.md` files right
+into a notebook folder (run `defaults/scripts/yamlfoldermenuconvert.sh` once if
+you have legacy YAML notebooks to convert). When you first open a note, it's in
+View mode, where you can toggle checkboxes (`Space`, or click once to focus and
 click again to toggle) if you use it like a TODO list. You can press `<e>` to
 open the note editor (which also supports `Ctrl+Space` sticky mark mode).
 

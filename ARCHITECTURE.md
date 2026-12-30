@@ -73,7 +73,15 @@ bashmenu-rs/
   `{mouse_settings}`, `{calculator}`, and `{clock}`), enforces key normalization
   (`normalize_key_spec`), chord validation, and header comment preservation
   (`SHORTCUTS_HEADER`).
-- **`notebook.rs`**: Parses YAML notebooks (`Notebook`, `NotebookNote`) with markdown formatting, multi-line notes, and CRUD state management. Handles swap files (`.<stem>.note.<slug>.swp`) and non-conflicting 3-way line merges (`merge_note_content`) with conflict markers.
+- **`notebook.rs`**: Folder-based Markdown notebook engine (`Notebook`,
+  `NotebookMeta`, `NoteItem`) storing optional `.notebook.yml` metadata,
+  individual `*.md` notes with YAML frontmatter (`id`, `title`, `created`,
+  `modified`, `tags`, `icon`, `deleted_at`, plus preserved foreign keys),
+  zero-touch drop-in `.md` files (adopted on save), per-note
+  `attachments/<slug>/` folders with traversal/symlink guards and rename/delete
+  sync, atomic writes, dotfile swap files (`.<slug>.md.swp`), and
+  non-conflicting 3-way line merges (`merge_note_content`) with conflict
+  markers.
 - **`spinner.rs`**: Houses `SpinnerStyle` (9 monochrome styles: `braille`,
   `dots`, `arc`, `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`),
   stateful `Spinner`, `sanitize_spinner_label()`, and POSIX
@@ -318,9 +326,10 @@ bashmenu-rs/
   `settings.spinner_style` > `braille` with `SpinnerSignalGuard` cursor
   restoration) without depending on `ratatui`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
-  `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,
-  locale tables (`-l`), all 22 app and modal HTML layouts (`-H`), and `[IMH]`
-  documents (`-i`/`--imh`, `--no-lint-scripts`, `--allow-perl-check`).
+  `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, folder-based Markdown
+  notebooks (such as `defaults/notebooks/Notes/`), `cheat.yml`, locale tables
+  (`-l`), all 22 app and modal HTML layouts (`-H`), and `[IMH]` documents
+  (`-i`/`--imh`, `--no-lint-scripts`, `--allow-perl-check`).
 
 ---
 

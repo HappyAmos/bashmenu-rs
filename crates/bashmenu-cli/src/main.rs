@@ -74,9 +74,10 @@ fn save_config_or_toast(path: &Path, config: &BashMenuConfig, toast_rack: &mut T
     }
 }
 
+/// Saves a notebook to disk, surfacing any failure (including `--no-save`) as a toast.
 fn save_notebook_or_toast(
     path: impl AsRef<Path>,
-    nb: &bashmenu_core::NotebookSchema,
+    nb: &bashmenu_core::Notebook,
     toast_rack: &mut ToastRack,
 ) -> bool {
     match save_notebook(path, nb) {
@@ -3826,53 +3827,65 @@ fn main() -> Result<()> {
 
                                 if let Ok(new_content) = fs::read_to_string(&temp_file) {
                                     if new_content != original_content {
-                                        let disk_content = load_notebook(&modal.filepath)
-                                            .ok()
-                                            .and_then(|nb| get_note_by_title(&nb, &modal.title))
-                                            .map(|n| n.content)
-                                            .unwrap_or_default();
+                                        match load_notebook(&modal.filepath) {
+                                            Ok(mut nb) => {
+                                                let disk_content =
+                                                    get_note_by_title(&nb, &modal.title)
+                                                        .map(|n| n.content)
+                                                        .unwrap_or_default();
 
-                                        if disk_content != original_content {
-                                            active_modal =
-                                                ActiveModal::NoteConflict(NoteConflictModal::new(
-                                                    &modal.title,
-                                                    &modal.filepath,
-                                                    &new_content,
-                                                    &disk_content,
-                                                    &original_content,
-                                                ));
-                                        } else {
-                                            if let Ok(mut nb) = load_notebook(&modal.filepath) {
-                                                add_or_update_note(
-                                                    &mut nb,
-                                                    NoteItem {
-                                                        title: modal.title.clone(),
-                                                        content: new_content.clone(),
-                                                        ..Default::default()
-                                                    },
-                                                );
-                                                if save_notebook_or_toast(
-                                                    &modal.filepath,
-                                                    &nb,
-                                                    &mut toast_rack,
-                                                ) {
-                                                    NoteSwapFile::remove(p, &modal.title);
+                                                if disk_content != original_content {
+                                                    active_modal = ActiveModal::NoteConflict(
+                                                        NoteConflictModal::new(
+                                                            &modal.title,
+                                                            &modal.filepath,
+                                                            &new_content,
+                                                            &disk_content,
+                                                            &original_content,
+                                                        ),
+                                                    );
+                                                } else {
+                                                    add_or_update_note(
+                                                        &mut nb,
+                                                        NoteItem {
+                                                            title: modal.title.clone(),
+                                                            content: new_content.clone(),
+                                                            ..Default::default()
+                                                        },
+                                                    );
+                                                    if save_notebook_or_toast(
+                                                        &modal.filepath,
+                                                        &nb,
+                                                        &mut toast_rack,
+                                                    ) {
+                                                        NoteSwapFile::remove(p, &modal.title);
+                                                        let sub = build_notebook_submenu(
+                                                            &modal.filepath,
+                                                            &nb,
+                                                        );
+                                                        menu_view.reload_current_notebook(
+                                                            sub.items,
+                                                            Some(modal.title.as_str()),
+                                                        );
+                                                        modal.content = new_content;
+                                                        modal.selected_line = 0;
+                                                        modal.scroll_offset = 0;
+                                                        toast_rack.add(ToastNotification::new(
+                                                            t!("bashmenu.notes_saved_from_editor"),
+                                                            Some(t!("common.dialogs.info_title")),
+                                                            3.0,
+                                                        ));
+                                                    }
                                                 }
-                                                let sub =
-                                                    build_notebook_submenu(&modal.filepath, &nb);
-                                                menu_view.reload_current_notebook(
-                                                    sub.items,
-                                                    Some(modal.title.as_str()),
+                                            }
+                                            Err(e) => {
+                                                push_error_toast(
+                                                    &mut toast_rack,
+                                                    &t!("common.dialogs.error_title"),
+                                                    format!("Failed to load notebook: {}", e),
+                                                    6.0,
                                                 );
                                             }
-                                            modal.content = new_content;
-                                            modal.selected_line = 0;
-                                            modal.scroll_offset = 0;
-                                            toast_rack.add(ToastNotification::new(
-                                                t!("bashmenu.notes_saved_from_editor"),
-                                                Some(t!("common.dialogs.info_title")),
-                                                3.0,
-                                            ));
                                         }
                                     } else {
                                         NoteSwapFile::remove(p, &modal.title);
@@ -3926,53 +3939,69 @@ fn main() -> Result<()> {
                     match action {
                         NoteEditorAction::Save(saved_content) => {
                             let p = Path::new(&modal.filepath);
-                            let disk_content = load_notebook(modal.filepath.as_str())
-                                .ok()
-                                .and_then(|nb| get_note_by_title(&nb, &modal.title))
-                                .map(|n| n.content)
-                                .unwrap_or_default();
+                            match load_notebook(modal.filepath.as_str()) {
+                                Ok(mut nb) => {
+                                    let disk_content = get_note_by_title(&nb, &modal.title)
+                                        .map(|n| n.content)
+                                        .unwrap_or_default();
 
-                            if !modal.base_content.is_empty() && disk_content != modal.base_content
-                            {
-                                active_modal = ActiveModal::NoteConflict(NoteConflictModal::new(
-                                    &modal.title,
-                                    &modal.filepath,
-                                    &saved_content,
-                                    &disk_content,
-                                    &modal.base_content,
-                                ));
-                            } else {
-                                if let Ok(mut nb) = load_notebook(modal.filepath.as_str()) {
-                                    add_or_update_note(
-                                        &mut nb,
-                                        NoteItem {
-                                            title: modal.title.clone(),
-                                            content: saved_content.clone(),
-                                            ..Default::default()
-                                        },
-                                    );
-                                    if save_notebook_or_toast(
-                                        modal.filepath.as_str(),
-                                        &nb,
-                                        &mut toast_rack,
-                                    ) {
-                                        NoteSwapFile::remove(p, &modal.title);
+                                    if !modal.base_content.is_empty()
+                                        && disk_content != modal.base_content
+                                    {
+                                        active_modal =
+                                            ActiveModal::NoteConflict(NoteConflictModal::new(
+                                                &modal.title,
+                                                &modal.filepath,
+                                                &saved_content,
+                                                &disk_content,
+                                                &modal.base_content,
+                                            ));
+                                    } else {
+                                        add_or_update_note(
+                                            &mut nb,
+                                            NoteItem {
+                                                title: modal.title.clone(),
+                                                content: saved_content.clone(),
+                                                ..Default::default()
+                                            },
+                                        );
+                                        if save_notebook_or_toast(
+                                            modal.filepath.as_str(),
+                                            &nb,
+                                            &mut toast_rack,
+                                        ) {
+                                            NoteSwapFile::remove(p, &modal.title);
+                                            let sub = build_notebook_submenu(
+                                                modal.filepath.as_str(),
+                                                &nb,
+                                            );
+                                            menu_view.reload_current_notebook(
+                                                sub.items,
+                                                Some(modal.title.as_str()),
+                                            );
+                                            active_modal = ActiveModal::NoteViewer(
+                                                NoteViewerModal::new(
+                                                    &modal.title,
+                                                    &modal.filepath,
+                                                    &saved_content,
+                                                )
+                                                .with_show_completed(modal.viewer_show_completed)
+                                                .with_position(
+                                                    modal.cursor_row,
+                                                    modal.cursor_screen_row(),
+                                                ),
+                                            );
+                                        }
                                     }
-                                    let sub = build_notebook_submenu(modal.filepath.as_str(), &nb);
-                                    menu_view.reload_current_notebook(
-                                        sub.items,
-                                        Some(modal.title.as_str()),
+                                }
+                                Err(e) => {
+                                    push_error_toast(
+                                        &mut toast_rack,
+                                        &t!("common.dialogs.error_title"),
+                                        format!("Failed to load notebook: {}", e),
+                                        6.0,
                                     );
                                 }
-                                active_modal = ActiveModal::NoteViewer(
-                                    NoteViewerModal::new(
-                                        &modal.title,
-                                        &modal.filepath,
-                                        &saved_content,
-                                    )
-                                    .with_show_completed(modal.viewer_show_completed)
-                                    .with_position(modal.cursor_row, modal.cursor_screen_row()),
-                                );
                             }
                         }
                         NoteEditorAction::Cancel => {

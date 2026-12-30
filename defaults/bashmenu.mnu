@@ -2,11 +2,11 @@ version: "0.0.1"
 title: Bash Menu
 items:
 - "{divider}": null
-- "Notes [{notebooks_dir}/notes.yml]":
+- "Notes [{notebooks_dir}/Notes]":
     type: notebook
     icon: "{nf::#f1a7c}"
-    action: "{notebooks_dir}/notes.yml"
-    file: "{notebooks_dir}/notes.yml"
+    action: "{notebooks_dir}/Notes"
+    file: "{notebooks_dir}/Notes"
     interactive: true
     quiet: false
     alt_buffer: true

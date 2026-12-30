@@ -34,7 +34,7 @@ description: Core developer guidelines for the multi-platform BashMenu Rust
 | `crates/bmpager-cli` | Bin (`bmpager`) | Terminal pager with opt-in `--imh`/`--markdown`, syntax, and clickable links. |
 | `crates/cheat-cli` | Bin (`cheat`) | Local Markdown cheatsheet search and `https://cheat.sh` (`--web`) viewer. |
 | `crates/ymlcheck-cli` | Bin (`ymlcheck`) | YAML syntax and schema linter (`-y`, `-c`, `-m`, `-t`, `-s`, `-l`). |
-| `defaults/` | Configs | Canonical `bashmenu.{yml,mnu,themes}`, `shortcuts.yml`, `cheat.yml`, `notes.yml`, `layouts/`, `scripts/`, `templates/`. |
+| `defaults/` | Configs | Canonical `bashmenu.{yml,mnu,themes}`, `shortcuts.yml`, `cheat.yml`, `notebooks/Notes/`, `layouts/`, `scripts/`, `templates/`. |
 
 ## 3. Pre-Commit Verification Suite
 ```bash

@@ -278,7 +278,7 @@ if [ "$OVERWRITE_CONFIG" = "true" ]; then
     if [ "$ASSUME_YES" != "true" ]; then
         echo ""
         echo "  [!] WARNING: --overwrite will replace ALL configuration files, layouts,"
-        echo "      plugins, scripts, templates, imh, fonts, and notebooks/notes.yml in $CONFIG_DIR"
+        echo "      plugins, scripts, templates, imh, fonts, and notebooks/Notes in $CONFIG_DIR"
         echo "      with the installer's current defaults."
         printf "      Continue? [y/N]: "
         read -r reply || reply=""
@@ -627,17 +627,20 @@ if [ -d "$CONFIG_DIR/fonts" ] && [ "$(uname -s 2>/dev/null || echo "Unknown")" !
 fi
 
 # Initialize user notebooks directory (real directory, not symlink)
-if [ -L "$CONFIG_DIR/notebooks" ]; then
-    rm -f "$CONFIG_DIR/notebooks"
-fi
-if [ "$OVERWRITE_CONFIG" = "true" ] && [ -f "$SCRIPT_DIR/defaults/notes.yml" ]; then
-    mkdir -p "$CONFIG_DIR/notebooks"
-    cp -f "$SCRIPT_DIR/defaults/notes.yml" "$CONFIG_DIR/notebooks/notes.yml"
-    echo "  [+] Overwrote user notebook: $CONFIG_DIR/notebooks/notes.yml"
-elif [ -f "$SCRIPT_DIR/defaults/notes.yml" ] && [ ! -f "$CONFIG_DIR/notebooks/notes.yml" ] && [ ! -f "$CONFIG_DIR/notes.yml" ]; then
-    mkdir -p "$CONFIG_DIR/notebooks"
-    cp "$SCRIPT_DIR/defaults/notes.yml" "$CONFIG_DIR/notebooks/notes.yml"
-    echo "  [+] Initialized user notebook: $CONFIG_DIR/notebooks/notes.yml"
+if [ "$BINARIES_ONLY" != "true" ]; then
+    if [ -L "$CONFIG_DIR/notebooks" ]; then
+        rm -f "$CONFIG_DIR/notebooks"
+    fi
+    if [ "$OVERWRITE_CONFIG" = "true" ] && [ -d "$SCRIPT_DIR/defaults/notebooks/Notes" ]; then
+        rm -rf "$CONFIG_DIR/notebooks/Notes"
+        mkdir -p "$CONFIG_DIR/notebooks/Notes"
+        cp -Rf "$SCRIPT_DIR/defaults/notebooks/Notes/." "$CONFIG_DIR/notebooks/Notes/"
+        echo "  [+] Overwrote user notebook: $CONFIG_DIR/notebooks/Notes"
+    elif [ -d "$SCRIPT_DIR/defaults/notebooks/Notes" ] && [ ! -d "$CONFIG_DIR/notebooks/Notes" ]; then
+        mkdir -p "$CONFIG_DIR/notebooks/Notes"
+        cp -R "$SCRIPT_DIR/defaults/notebooks/Notes/." "$CONFIG_DIR/notebooks/Notes/"
+        echo "  [+] Initialized user notebook: $CONFIG_DIR/notebooks/Notes"
+    fi
 fi
 
 # Install manual page into man1 directory

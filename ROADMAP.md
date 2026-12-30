@@ -200,34 +200,46 @@ script syntax errors are caught before runtime:
 
 ## 6. Folder-Based Markdown Notebooks, Joplin Parity & Cloud Sync
 
-Notebooks currently live inside monolithic YAML files (such as `notes.yml`).
-Moving each notebook to a plain folder of Markdown files makes notes easier to
-browse, back up, edit with any tool, and sync safely across machines without
-locking your writing into a custom database. Storage design comes first; cloud
-sync sits cleanly on top as a separate, optional layer.
+> **Passes 1 & 2 Completed:** The folder-based Markdown notebook engine
+> (`notebook.rs`), `.notebook.yml` metadata, YAML frontmatter, drop-in `.md`
+> handling, `attachments/<slug>/` backend, unified `{notebooks_dir}`,
+> `defaults/notebooks/Notes/`, `defaults/scripts/yamlfoldermenuconvert.sh`,
+> `ymlcheck -n`, and folder-based `notes-digest.sh` are implemented. **Pass 3**
+> (attachments UX/viewer, tags UI/filtering, and optional Joplin bridge) and
+> **Section 6.4** (cloud sync) remain upcoming.
 
-### 1. Forward-Thinking Storage (`Folder = Notebook`, `.md = Note`)
+Notebooks now live as plain folders of Markdown files rather than monolithic
+YAML files (`notes.yml`), making notes easier to browse, back up, edit with any
+tool, and sync safely across machines without locking your writing into a
+custom database. Storage comes first; cloud sync sits cleanly on top as a
+separate, optional layer.
 
-- **One folder per notebook:** Replace monolithic `notes.yml` files with a root
-  `notebooks/` directory holding one folder per notebook (for example,
-  `Programming/`, `Home/`, and `Shopping/`), where each note is its own `.md`
-  file.
-- **Per-notebook `.notebook.yml`:** Store notebook-level metadata inside each
-  folder, including the display title, default sort order, and future
-  per-notebook sync settings.
-- **Per-note attachments (`attachments/<note-slug>/`):** Store
+### 1. Forward-Thinking Storage (`Folder = Notebook`, `.md = Note`) *(Completed)*
+
+- **One folder per notebook:** Monolithic `notes.yml` files are replaced by a
+  root `notebooks/` directory holding one folder per notebook (for example,
+  `defaults/notebooks/Notes/` with `welcome-to-bashmenu.md`,
+  `keyboard-shortcuts.md`, and `project-roadmap.md`), where each note is its
+  own `.md` file. `{notebooks_dir}` resolves uniformly to
+  `<effective_config_dir>/notebooks` across standard, `--repo`, and `--local`
+  modes.
+- **Per-notebook `.notebook.yml`:** Stores notebook-level metadata inside each
+  folder, including `title`, `format` (default `markdown`), `sort` (`alpha`,
+  `created`, or `modified`), and preserved unknown/future keys (such as
+  per-notebook sync settings).
+- **Per-note attachments backend (`attachments/<note-slug>/`):** Stores
   BashMenu-created images and attached files in per-note subfolders (such as
   `attachments/<note-slug>/photo.png`) so ownership is obvious, filenames never
   collide across notes, and deleting a note cleans up its attachment folder.
-  Preview attachments with BashMenu's pixel/ANSI renderer or open them with
-  `xdg-open`—never embed base64 data inside note text. Drop-in notes that bring
-  their own relative paths (for example, `images/pic.png` or `./pic.png`) work
-  out of the box without moving files; relative links resolve inside the
-  notebook folder with path-traversal protection.
-- **Standard YAML frontmatter (`---`) per note:** Store note metadata at the
+  Relative links resolve inside the notebook folder with path-traversal
+  protection (blocking `..`, absolute paths, escaping symlinks, and dangling
+  symlinks). Drop-in notes that bring their own relative paths (for example,
+  `images/pic.png` or `./pic.png`) resolve in place without moving files.
+  *(Interactive attachment UX and previewing are planned in Pass 3.)*
+- **Standard YAML frontmatter (`---`) per note:** Stores note metadata at the
   top of each `.md` file:
-  - `id`: Stable universally unique identifier (UUID) that stays constant even
-    when a note is renamed or moved.
+  - `id`: Stable universally unique identifier (UUID v4) that stays constant
+    even when a note is renamed or moved.
   - `title`: Human-readable display title and source of truth (preserving
     leading-`#` pinning).
   - `created`: Immutable UTC ISO-8601 creation timestamp.
@@ -238,56 +250,65 @@ sync sits cleanly on top as a separate, optional layer.
   - `icon`: Optional leading icon or glyph.
   - `deleted_at`: Soft-delete marker (tombstone) timestamp so deletions sync
     safely across multiple machines instead of silently reappearing.
-- **Filename and rename rule:** Note filenames on disk are clean lowercase
-  dash-slugs of the title (for example, `"# Testing Checklist"` becomes
-  `testing-checklist.md`). Renaming a note inside BashMenu updates `title:` in
-  frontmatter and renames both the `.md` file and its `attachments/<slug>/`
-  subfolder (plus matching relative links) while keeping its `id` UUID intact.
+- **Filename, rename, and safety rules:** Note filenames on disk are clean
+  lowercase dash-slugs of the title (for example, `"# Testing Checklist"`
+  becomes `testing-checklist.md`). Renaming a note inside BashMenu updates
+  `title:` in frontmatter and renames both the `.md` file and its
+  `attachments/<slug>/` subfolder (plus matching relative links) while keeping
+  its `id` UUID intact. Writes are atomic (same-directory temp file,
+  permission-preserving, `sync_all()`, and rename), and swap files use
+  dotfiles (`<notebook_dir>/.<slug>.md.swp`).
 - **Drop-in `.md` handling (zero-touch on read, adopt-on-write):** Plain `.md`
   files dropped into a notebook folder are read without touching disk: `title`
-  falls back to the first `# Heading` or the filename without `.md`, and
-  timestamps fall back read-only to OS file timestamps. On first edit and save
-  in BashMenu, BashMenu prepends YAML frontmatter (`id` UUID, `created` seeded
-  from the original OS timestamp, and `modified` set to current UTC). Unknown
-  or foreign frontmatter keys from Joplin, Obsidian, or other tools are
-  preserved untouched when saving. Dotfiles, subdirectories, and non-`.md`
-  files are quietly ignored.
+  falls back to the first `# Heading` outside fenced code blocks or the
+  filename without `.md`, and timestamps fall back read-only to OS file
+  timestamps. On first edit and save in BashMenu, BashMenu prepends YAML
+  frontmatter (`id` UUID, `created` seeded from the original OS timestamp, and
+  `modified` set to current UTC). Unknown or foreign frontmatter keys from
+  Joplin, Obsidian, or other tools are preserved untouched when saving.
+  Dotfiles, subdirectories, and non-`.md` files are quietly ignored.
+- **Tooling integration *(Completed)*:** `ymlcheck -n` validates folder-based
+  notebooks (`.notebook.yml`, frontmatter errors across all notes including
+  tombstones, empty titles, duplicate `id`s, and duplicate live titles).
+  `notes-digest.sh` reads `notebooks/Notes/*.md` directly in pure POSIX
+  `awk`, honors `BASHMENU_REPO_DIR` / `BASHMENU_LOCAL_DIR` / `XDG_CONFIG_HOME`,
+  ignores tombstoned notes, skips fenced code blocks, supports both
+  `- [ ]`/`- [x]` and `* [ ]`/`* [x]` checklists, and sorts by `created` /
+  `modified` frontmatter timestamps written automatically by `notebook.rs`.
 
-### 2. Joplin Compatibility Target & Markdown Ecosystem Parity
+### 2. Joplin Compatibility Target & Markdown Ecosystem Parity *(Upcoming — Pass 3)*
 
-- **Joplin as the primary open-source standard:** Treat **Joplin** as our gold
-  standard for note compatibility:
-  - CommonMark Markdown note bodies (headings, `- [ ]` checklists, tables, and
-    fenced code blocks).
-  - Matching UTC `created` / `modified` timestamps and sidecar attachment
-    links.
-  - Clean Markdown + YAML frontmatter import and export parity.
-  - An optional **Joplin Local Data API (`localhost:41184`)** bridge for users
-    who already run Joplin locally.
-- **Broader Markdown ecosystem alignment:** The folder-of-Markdown layout also
-  matches **Nextcloud Notes**, **OpenCloud Notes**, and **Obsidian** out of the
-  box. Plain `.md` files without YAML frontmatter fall back gracefully to the
-  first `# Heading` or the filename without `.md`.
+- **Baseline compatibility *(Completed)*:** CommonMark note bodies, matching
+  UTC `created` / `modified` timestamps, preserved foreign frontmatter keys,
+  and drop-in `.md` readability already align with **Joplin**, **Nextcloud
+  Notes**, **OpenCloud Notes**, and **Obsidian**.
+- **Upcoming Pass 3 UX & integrations:**
+  - Interactive attachments viewer and management UX using BashMenu's
+    pixel/ANSI renderer or `xdg-open` (without embedding base64 data inside
+    note text).
+  - Tags UI and filtering inside notebook views.
+  - Optional **Joplin Local Data API (`localhost:41184`)** bridge for users who
+    already run Joplin locally.
+  - Full Markdown + YAML frontmatter import and export parity tooling.
 
-### 3. Hard Cutover Migration Path (`0.x.x` → `1.0.0`)
+### 3. Clean Cutover & Standalone Converter Script *(Completed)*
 
-- **Single live format (no dual-read):** Live BashMenu (`load_notebook` /
-  `save_notebook`, `notes-digest`, and `ymlcheck`) stops reading legacy `*.yml`
-  notebooks directly and works exclusively with folder-based `.md` notebooks.
-- **Hard migration gate:** Encountering a legacy `*.yml` notebook triggers a
-  migration gate—both as an updater hook during `install.sh` and `bm --update`
-  (`bm --migrate-notebooks`) and as an in-app `[Migrate Now]` / `[Cancel]`
-  modal.
-- **Atomic, self-verified conversion:** The migrator converts legacy `*.yml`
-  notebooks into `notebooks/<Notebook>/*.md` plus `.notebook.yml` (for
-  example, `notes.yml` → `notebooks/Notes/*.md`), generates stable UUIDs and
-  UTC timestamps, verifies the written output, preserves each original file as
-  `*.yml.bak`, and updates `bashmenu.mnu` references.
-- **SemVer removal policy:** The legacy YAML migrator remains available
-  throughout all `0.x.x` releases and is **completely removed at `1.0.0`
-  (`1.xx.xx`)**.
+- **Single live format (no dual-read or automatic migration gate):** Rather
+  than maintaining legacy dual-read support or a `0.x.x` → `1.0.0` migration
+  gate, BashMenu performed a clean cutover. Live BashMenu (`load_notebook` /
+  `save_notebook`, `notes-digest.sh`, and `ymlcheck -n`) works exclusively with
+  folder-based `.md` notebooks. `defaults/notes.yml` has been removed and
+  replaced by `defaults/notebooks/Notes/`, and `defaults/bashmenu.mnu` points
+  to `Notes [{notebooks_dir}/Notes]`.
+- **Standalone converter (`defaults/scripts/yamlfoldermenuconvert.sh`):** A
+  zero-dependency helper script converts legacy YAML `*.yml` / `*.yaml`
+  notebooks into `notebooks/<Title>/*.md` plus `.notebook.yml`, generates
+  UUID v4 `id` values and UTC timestamps, backs up each original file to
+  `*.bak`, and (when run with no arguments) updates
+  `{notebooks_dir}/notes.yml` references in `~/.config/bashmenu/bashmenu.mnu`
+  to `{notebooks_dir}/Notes` (saving a `.bak` copy first).
 
-### 4. Decoupled Cloud Sync & Future Clients (Follow-On Layer)
+### 4. Decoupled Cloud Sync & Future Clients *(Upcoming)*
 
 Storage comes first, and transport/sync stays cleanly decoupled from the
 on-disk format. Once the folder-based schema is in place, add optional

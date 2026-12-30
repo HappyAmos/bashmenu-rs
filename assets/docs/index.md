@@ -29,7 +29,7 @@ specification, or feature guide.
 
 | Chapter | Topic | Summary |
 | :--- | :--- | :--- |
-| [schema.md](schema.md) | File Formats & Schemas | Complete specs for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`, and HTML layouts. |
+| [schema.md](schema.md) | File Formats & Schemas | Complete specs for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, folder-based Markdown notebooks, `cheat.yml`, and HTML layouts. |
 | [layouts.md](layouts.md) | HTML Layouts Reference | All 22 app and modal layout types, valid tags, attributes (multi-edge `border`, `padding`, default text wrapping), all 60 modal `<object>` slots, `<hr length="window" />`, and `height="auto"`. |
 | [widgets.md](widgets.md) | Layout Widgets & Plugins | `<object type="clock" />`, `<object type="banner" />`, `<object type="spinner" />`, `<object type="plugin" />`, `<widget id="..." />`, 8-style big-font engine, `data-*` variables, and all 16 bundled plugins. |
 | [macros.md](macros.md) | Macros, Placeholders & Formatting | Dynamic input prompts, file/dir pickers, system placeholders, Nerd Fonts/emoji icons, and BBCode styling. |

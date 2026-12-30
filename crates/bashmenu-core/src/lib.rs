@@ -95,9 +95,12 @@ pub use menu_merge::{
     ItemConflict, ItemPath, MenuMergePlan, MergeDecisions, NewUpstreamItem, PropertyDiff,
 };
 pub use notebook::{
-    add_or_update_note, build_notebook_submenu, delete_note, get_note_by_title, get_notes,
-    load_notebook, merge_note_content, rename_note, resolve_notebook_path, save_notebook, NoteItem,
-    NoteMergeResult, NoteSwapFile, NotebookData, NotebookSchema,
+    add_or_update_note, build_notebook_submenu, delete_note, format_system_time_utc,
+    generate_note_id, get_note_by_title, get_notes, load_notebook, merge_note_content,
+    note_attachments_dir, note_slug_from_filename, now_utc_iso8601, parse_note_file, rename_note,
+    resolve_attachment_path, resolve_notebook_path, save_notebook, serialize_note_markdown,
+    slugify_title, sort_notes, NoteItem, NoteMergeResult, NoteSwapFile, Notebook, NotebookMeta,
+    NotebookSort, ATTACHMENTS_DIR_NAME, NOTEBOOK_META_FILE,
 };
 pub use plugin::{
     HtmlPluginCommand, PluginCacheEntry, PluginConfig, PluginDef, PluginDisplayRow, PluginEngine,

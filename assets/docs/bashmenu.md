@@ -795,5 +795,5 @@ Pointer rendering and troubleshooting:
 - [schema.md — `bashmenu.mnu`](schema.md#bashmenu-mnu)
 - [schema.md — `bashmenu.themes`](schema.md#bashmenu-themes)
 - [schema.md — `shortcuts.yml`](schema.md#shortcuts-yml)
-- [schema.md — `notes.yml`](schema.md#notes-yml)
+- [schema.md — Folder-Based Notebooks](schema.md#notebooks)
 - [layouts.md — HTML Layouts Reference](layouts.md)

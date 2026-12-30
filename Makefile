@@ -46,7 +46,7 @@ ymlcheck:
 	cargo run -q -p ymlcheck-cli -- -m defaults/bashmenu.mnu
 	cargo run -q -p ymlcheck-cli -- -t defaults/bashmenu.themes
 	cargo run -q -p ymlcheck-cli -- -s defaults/shortcuts.yml
-	cargo run -q -p ymlcheck-cli -- -n defaults/notes.yml
+	cargo run -q -p ymlcheck-cli -- -n defaults/notebooks/Notes
 	cargo run -q -p ymlcheck-cli -- --cheat defaults/cheat.yml
 	cargo run -q -p ymlcheck-cli -- -l locales/*.yml
 	cargo run -q -p ymlcheck-cli -- --layout defaults/layouts/*.html

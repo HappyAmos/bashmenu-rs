@@ -43,11 +43,11 @@ cargo run -p ymlcheck-cli -- -t defaults/bashmenu.themes
 wc -c .agents/rules/invariants.md
 ```
 
-Check `git status --short` and `git diff --stat` to confirm no accidental live-test edits (e.g., temporary changes in `defaults/bashmenu.{yml,mnu,themes}` or `defaults/notes.yml`) are left in the working tree. Stash or discard them if unintended:
+Check `git status --short` and `git diff --stat` to confirm no accidental live-test edits (e.g., temporary changes in `defaults/bashmenu.{yml,mnu,themes}` or `defaults/notebooks/Notes/`) are left in the working tree. Stash or discard them if unintended:
 
 ```bash
 # Stash unintended edits safely:
-git stash push -m "local test edits" -- defaults/bashmenu.yml defaults/notes.yml
+git stash push -m "local test edits" -- defaults/bashmenu.yml defaults/notebooks/Notes/
 
 # Or discard them back to HEAD:
 git checkout HEAD -- defaults/bashmenu.yml defaults/bashmenu.mnu defaults/bashmenu.themes

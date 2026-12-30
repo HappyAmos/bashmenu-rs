@@ -50,6 +50,7 @@ fontdue = "0.9"
 resvg = { version = "0.51", default-features = false, features = ["svgz", "text", "system-fonts"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+uuid = { version = "1", features = ["v4"] }
 
 # Optimize third-party dependencies in debug builds for fast runtime performance
 # while keeping workspace crates unoptimized for rapid incremental compiles.

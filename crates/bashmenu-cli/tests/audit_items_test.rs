@@ -24,13 +24,13 @@ fn test_bashmenu_binary_help_and_version() {
 #[test]
 fn test_repo_mode_notebook_isolation() {
     let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    let notes_path = repo_root.join("defaults/notes.yml");
+    let notes_path = repo_root.join("defaults/notebooks/Notes");
     assert!(
-        notes_path.is_file(),
-        "notes.yml must exist in repo defaults/"
+        notes_path.is_dir(),
+        "defaults/notebooks/Notes must exist in repo defaults/"
     );
-    let nb = bashmenu_core::load_notebook(&notes_path).expect("notes.yml must load");
-    assert_eq!(nb.notebook.title, "Notes");
+    let nb = bashmenu_core::load_notebook(&notes_path).expect("defaults/notebooks/Notes must load");
+    assert_eq!(nb.meta.title, "Notes");
     let notes = bashmenu_core::get_notes(&nb);
     assert!(
         !notes.is_empty(),
@@ -43,11 +43,11 @@ fn test_repo_mode_notebook_isolation() {
     let ctx = bashmenu_core::MacroContext::new(&cfg)
         .with_dev_dir(repo_root.clone())
         .with_repo_mode(true);
-    let resolved = bashmenu_core::resolve_notebook_path(Some("{notebooks_dir}/notes.yml"), &ctx);
+    let resolved = bashmenu_core::resolve_notebook_path(Some("{notebooks_dir}/Notes"), &ctx);
     assert_eq!(
         resolved.canonicalize().unwrap_or(resolved.clone()),
         notes_path.canonicalize().unwrap_or(notes_path.clone()),
-        "In repo mode, {{notebooks_dir}}/notes.yml must resolve to repo defaults/notes.yml"
+        "In repo mode, {{notebooks_dir}}/Notes must resolve to repo defaults/notebooks/Notes"
     );
 }
 

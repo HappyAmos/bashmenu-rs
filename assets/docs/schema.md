@@ -8,7 +8,7 @@
 - [2. `bashmenu.mnu` (Menu Hierarchy)](#bashmenu-mnu)
 - [3. `bashmenu.themes` (Themes and Palettes)](#bashmenu-themes)
 - [4. `shortcuts.yml` (Keyboard Shortcuts)](#shortcuts-yml)
-- [5. `notes.yml` (Notebooks)](#notes-yml)
+- [5. Folder-Based Markdown Notebooks (`notebooks/<Name>/`)](#notebooks)
 - [6. `cheat.yml` (Cheatsheet Directory)](#cheat-yml)
 - [7. HTML Layouts (`layouts/*.html`)](#menu-layout-html)
 - [8. Interactive Markdown/HTML (`[IMH]`) Documents](#imh-schema)
@@ -601,43 +601,127 @@ shortcuts:
 
 ---
 
-<a id="notes-yml"></a>
-## 5. `notes.yml` (Notebooks)
+<a id="notebooks"></a>
+## 5. Folder-Based Markdown Notebooks (`notebooks/<Name>/`)
 
-Notebooks live in `notebooks/notes.yml` (or custom paths referenced by a
-`type: notebook` menu item).
+Each notebook is a directory under `{notebooks_dir}` (unified as
+`<effective_config_dir>/notebooks` across standard, `--repo`, and `--local`
+modes—for example, `defaults/notebooks/Notes/` or
+`~/.config/bashmenu/notebooks/Notes/`).
+
+Directory layout:
+
+```text
+notebooks/Notes/
+├── .notebook.yml
+├── welcome-to-bashmenu.md
+├── keyboard-shortcuts.md
+├── project-roadmap.md
+├── .welcome-to-bashmenu.md.swp   # temporary edit swap dotfile
+└── attachments/
+    └── welcome-to-bashmenu/
+        └── photo.png
+```
+
+### `.notebook.yml` (Optional Notebook Metadata)
+
+If `.notebook.yml` is omitted or empty, BashMenu derives `title` from the
+directory name (replacing `_` and `-` with spaces in Title Case) and defaults
+`format` to `"markdown"` and `sort` to `"alpha"`.
 
 ```yaml
-notebook:
-  title: Notes
-  format: markdown
-  notes:
-    - Welcome:
-        type: note
-        format: markdown
-        icon: '{nf:*:f0219:📝}'
-        content: |-
-          # Welcome
-          Write Markdown notes here.
+title: Notes
+format: markdown
+sort: alpha
 ```
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `notebook.title` | string | required | Notebook header title. |
-| `notebook.format` | string | `"markdown"` | Default content format. |
-| `notebook.notes` | list | `[]` | Label-as-key list of `NoteItem` entries. |
-| `<Note Title>.type` | string | `"note"` | Entry type descriptor. |
-| `<Note Title>.format` | string | `"markdown"` | Note format. |
-| `<Note Title>.icon` | string | — | Optional leading icon/glyph. |
-| `<Note Title>.content` | string | `""` | Multi-line note body. |
-| `<Note Title>.created` | string | — | Optional UTC ISO-8601 timestamp read by `notes-digest --sort created` (not yet written automatically by `notebook.rs`). |
-| `<Note Title>.modified` | string | — | Optional UTC ISO-8601 timestamp read by `notes-digest --sort modified` (not yet written automatically by `notebook.rs`). |
+| `title` | string | required | Display title of the notebook. |
+| `format` | string | `"markdown"` | Default note format. |
+| `sort` | string | `"alpha"` | Default sort order: `"alpha"`, `"created"`, or `"modified"`. |
+| *(extra keys)* | any | — | Unknown/future metadata keys (for example, sync config) are preserved on save. |
 
-Titles starting with `#` are pinned to the top by the `notes-digest` plugin
-(with `#` and following whitespace stripped for display; `#` elsewhere stays
-unpinned). Optional `created` and `modified` UTC ISO-8601 fields are read by
-`notes-digest` for `--sort created|modified` (`notebook.rs` does not yet write
-these fields automatically).
+### Note Files (`*.md`) and YAML Frontmatter
+
+Each visible `.md` file (case-insensitive extension) represents one note.
+Dotfiles (`.*`), subdirectories, and non-`.md` files are ignored.
+
+```markdown
+---
+id: 6d4f5a7e-1f62-4e1e-8c9a-100000000001
+title: Welcome to BashMenu
+created: 2026-01-01T00:00:00Z
+modified: 2026-01-01T00:00:00Z
+tags:
+  - guide
+  - linux
+---
+
+# Welcome to BashMenu
+
+Write CommonMark Markdown notes here.
+```
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | string | UUID v4 | Stable UUID v4 assigned on create, rename, or first save. |
+| `title` | string | `# Heading` / stem | Display title (preserves leading `#` for pin-to-top sorting). |
+| `created` | string | OS time / UTC now | Immutable UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`). |
+| `modified` | string | OS time / UTC now | UTC ISO-8601 timestamp updated on content or metadata edits. |
+| `tags` | list / string | omitted | YAML sequence of tags (omitted when empty; comma-separated strings also accepted on read). |
+| `icon` | string | omitted | Optional leading icon or glyph. |
+| `deleted_at` | string | omitted | Optional UTC ISO-8601 soft-delete tombstone timestamp (hidden from live listings). |
+| *(extra keys)* | any | — | Foreign frontmatter keys (for example, Joplin or Obsidian fields) are preserved verbatim on save. |
+
+### Drop-In Files, Pinning, Attachments, and Safety
+
+- **Drop-in `.md` files:** Plain `.md` files without YAML frontmatter are read
+  with zero disk writes. `title` falls back to the first ATX `# Heading`
+  outside fenced code blocks (or the filename stem), and timestamps fall back
+  read-only to OS metadata. On first edit and save in BashMenu, YAML
+  frontmatter (`id`, `title`, `created`, `modified`) is prepended.
+- **Malformed frontmatter guard:** Files with unparseable `---` frontmatter
+  (or non-mapping YAML) load their raw content with a `frontmatter_error`;
+  BashMenu refuses to double-wrap them on save, and `ymlcheck -n` reports the
+  error.
+- **Sorting and `#` pinning:** Notes whose title begins with `#` sort to the
+  top in both `notebook.rs` and `notes-digest.sh`. Within pinned and unpinned
+  groups, `alpha` sorts case-insensitive ASCII (`Aa–Zz`, `0–9`, symbols), while
+  `created` and `modified` sort newest UTC ISO-8601 first (fractional seconds
+  normalized; untimestamped notes follow alphabetically).
+- **Slugs, renames, and `attachments/<note-slug>/`:** New filenames use clean
+  lowercase ASCII dash-slugs (for example, `"# Testing Checklist"` becomes
+  `testing-checklist.md`, adding `-2`, `-3`, … on collision). Renaming a note
+  updates `title`, renames both the `.md` file and `attachments/<slug>/`, and
+  rewrites `attachments/<old_slug>/` links in the note body while keeping `id`
+  intact. Deleting a note removes its `.md` file and `attachments/<slug>/`.
+  Relative attachment resolution blocks absolute paths, `..` traversal,
+  escaping symlinks, and dangling symlinks.
+- **Atomic writes and swap files:** Saves write to a unique same-directory
+  temp file preserving existing Unix permissions, call `sync_all()`, and
+  rename into place. Concurrent edit swap files live as dotfiles inside the
+  notebook folder (`.<slug>.md.swp`).
+
+### Converting Legacy YAML Notebooks
+
+BashMenu does not dual-read legacy `*.yml` notebooks. To convert legacy YAML
+notebooks once, run the zero-dependency helper script:
+
+```bash
+defaults/scripts/yamlfoldermenuconvert.sh
+# Or convert specific files:
+defaults/scripts/yamlfoldermenuconvert.sh path/to/notes.yml
+```
+
+With no arguments, the script converts all `*.yml` / `*.yaml` files in
+`~/.config/bashmenu/notebooks/` into `notebooks/<Title>/*.md` plus
+`.notebook.yml`, backs up originals to `*.bak`, and updates
+`{notebooks_dir}/notes.yml` references in `~/.config/bashmenu/bashmenu.mnu`
+to `{notebooks_dir}/Notes` (saving a `.bak` copy first).
+
+Validate any notebook directory with `ymlcheck -n` (see
+[ymlcheck.md](ymlcheck.md)).
 
 ---
 

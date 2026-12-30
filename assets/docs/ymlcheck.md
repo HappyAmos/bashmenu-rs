@@ -40,7 +40,7 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `-m`, `--menu` | — | Validate as `bashmenu.mnu`. |
 | `-t`, `--themes` | `--theme` | Validate as `bashmenu.themes`. |
 | `-s`, `--shortcuts` | `--shortcut` | Validate as `shortcuts.yml`. |
-| `-n`, `--notebook` | `--notes` | Validate as `notes.yml`. |
+| `-n`, `--notebook` | `--notes` | Validate a folder-based Markdown notebook directory (`.notebook.yml` + `*.md`). |
 | `-C`, `--cheat` | — | Validate as `cheat.yml`. |
 | `-H`, `--layout` | `--html` | Validate any of the 22 app or modal layout templates (`layouts/*.html`). |
 | `-i`, `--imh` | `--imarkdown`, `--ihtml` | Validate an Interactive Markdown/HTML (`[IMH]`) document (`.md`, `.html`, `.htm`). |
@@ -108,9 +108,10 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
   `leader_key` and shortcut key specifications against reserved-key rules,
   requires non-empty `description` on non-`builtin` entries, checks for
   duplicate active key bindings, and verifies `window_percent` bounds.
-- **`-n` / `--notebook`:** Checks `notes.yml` structure, verifies a non-empty
-  `notebook.title`, and checks that every note entry is well-formed with a
-  non-empty title.
+- **`-n` / `--notebook`:** Expects a folder-based Markdown notebook directory
+  (rejecting plain files). Validates `.notebook.yml` (valid YAML and non-empty
+  `title`) and every `*.md` note (including tombstones) for YAML frontmatter
+  errors, empty titles, duplicate `id` values, and duplicate live titles.
 - **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
   non-empty `dir` string key.
 - **`-H` / `--layout`:** Checks an HTML-inspired TUI layout template
@@ -185,7 +186,8 @@ ymlcheck -c defaults/bashmenu.yml
 ymlcheck -m defaults/bashmenu.mnu
 ymlcheck -t defaults/bashmenu.themes
 ymlcheck -s defaults/shortcuts.yml
-ymlcheck -n notes.yml
+ymlcheck -n defaults/notebooks/Notes
+ymlcheck -n ~/.config/bashmenu/notebooks/Notes
 ymlcheck -C cheat.yml
 ymlcheck -H layouts/menu.html
 ymlcheck -H layouts/note-layout.html

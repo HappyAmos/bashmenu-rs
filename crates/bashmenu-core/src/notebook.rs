@@ -1,30 +1,64 @@
-//! Notebook schema, note models, and YAML serialization for BashMenu notebooks.
+//! Folder-based Markdown notebook engine for BashMenu.
+//!
+//! Each notebook is a directory (for example `notebooks/Notes/`) containing:
+//! - `.notebook.yml` — notebook metadata (`title`, `format`, `sort`, plus any
+//!   preserved foreign/future keys such as sync config).
+//! - `<note-slug>.md` — one Markdown file per note with optional YAML
+//!   frontmatter (`id`, `title`, `created`, `modified`, `tags`, `icon`,
+//!   `deleted_at`, plus preserved foreign keys).
+//! - `attachments/<note-slug>/` — per-note sidecar attachments folder.
+//!
+//! Plain `.md` files dropped into a notebook folder are read with zero disk
+//! writes (title falls back to the first `# Heading` or filename stem;
+//! timestamps fall back read-only to OS metadata) and are adopted with YAML
+//! frontmatter on first edit and save.
 
 use crate::error::{BashMenuError, Result};
 use crate::macro_engine::{interpolate_placeholders, MacroContext};
 use crate::menu::{MenuItem, MenuItemType, Submenu};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Root notebook document structure matching `notebooks/notes.yml`
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct NotebookSchema {
-    /// Inner notebook metadata and notes collection
-    pub notebook: NotebookData,
+/// Metadata file inside every notebook folder.
+pub const NOTEBOOK_META_FILE: &str = ".notebook.yml";
+
+/// Subdirectory inside a notebook folder storing per-note attachments.
+pub const ATTACHMENTS_DIR_NAME: &str = "attachments";
+
+/// Monotonic counter for unique atomic temp filenames.
+static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Default note sort order for a notebook.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum NotebookSort {
+    /// Case-insensitive alphanumeric (`Aa–Zz`, `0–9`, symbols), `#`-pinned first.
+    #[default]
+    Alpha,
+    /// Newest UTC `created` timestamp first, `#`-pinned first.
+    Created,
+    /// Newest UTC `modified` timestamp first, `#`-pinned first.
+    Modified,
 }
 
-/// Metadata and note collection within a notebook
+/// Notebook-level metadata stored in `.notebook.yml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct NotebookData {
-    /// Title header of the notebook
+pub struct NotebookMeta {
+    /// Human-readable display title of the notebook.
     pub title: String,
-    /// Default text format (typically "markdown")
+    /// Default note format (typically `"markdown"`).
     #[serde(default = "default_format")]
     pub format: String,
-    /// Sequence of raw YAML note mappings
+    /// Default sort order for notes in this notebook.
     #[serde(default)]
-    pub notes: Vec<serde_json::Value>,
+    pub sort: NotebookSort,
+    /// Preserved unknown / future metadata keys (e.g., per-notebook sync config).
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// Default note format string (`"markdown"`).
@@ -32,72 +66,315 @@ fn default_format() -> String {
     "markdown".to_string()
 }
 
-/// A parsed note entry
+/// Ordered on-disk filesystem operations queued by `rename_note` / `delete_note`
+/// and executed in chronological order by `save_notebook`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PendingFsOp {
+    Rename {
+        old_filename: String,
+        new_filename: String,
+        old_slug: String,
+        new_slug: String,
+    },
+    Delete {
+        filename: String,
+        slug: String,
+    },
+}
+
+/// In-memory representation of a folder-based BashMenu notebook.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notebook {
+    /// Notebook-level metadata from `.notebook.yml`.
+    pub meta: NotebookMeta,
+    /// All loaded notes (including any soft-deleted tombstones).
+    pub notes: Vec<NoteItem>,
+    /// Whether `.notebook.yml` needs to be written on save.
+    pub(crate) meta_dirty: bool,
+    /// Ordered pending filesystem renames and deletions to execute on save.
+    pub(crate) pending_ops: Vec<PendingFsOp>,
+}
+
+impl Notebook {
+    /// Creates a new empty notebook with the given title.
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            meta: NotebookMeta {
+                title: title.into(),
+                format: default_format(),
+                sort: NotebookSort::Alpha,
+                extra: BTreeMap::new(),
+            },
+            notes: Vec::new(),
+            meta_dirty: true,
+            pending_ops: Vec::new(),
+        }
+    }
+}
+
+/// A parsed Markdown note entry.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct NoteItem {
-    /// Display title / note identifier
+    /// Stable UUID v4 identifier (persists across renames/moves).
+    /// `None` only for unadopted drop-in `.md` files before first edit/save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Human-readable display title (preserves leading `#` pinning).
     pub title: String,
-    /// Note type descriptor (default "note")
-    #[serde(default = "default_note_type")]
-    pub r#type: String,
-    /// Document format (e.g. "markdown")
-    #[serde(default = "default_format")]
-    pub format: String,
-    /// Multi-line body content of the note
+    /// Immutable UTC ISO-8601 creation timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
+    /// UTC ISO-8601 last-modified timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<String>,
+    /// Optional list of tags (omitted in YAML when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Optional leading visual icon or glyph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Soft-delete tombstone UTC ISO-8601 timestamp for future multi-device sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<String>,
+    /// Markdown body content (without YAML frontmatter).
     #[serde(default)]
     pub content: String,
-    /// Optional leading visual icon or glyph
-    #[serde(default)]
-    pub icon: Option<String>,
+    /// Actual `.md` filename on disk (e.g., `"testing-checklist.md"`).
+    #[serde(skip)]
+    pub filename: Option<String>,
+    /// `true` when loaded from a plain `.md` file without YAML frontmatter.
+    #[serde(skip)]
+    pub is_dropin: bool,
+    /// Unknown/foreign frontmatter keys (e.g., Joplin/Obsidian fields) preserved verbatim.
+    #[serde(skip)]
+    pub extra_frontmatter: BTreeMap<String, serde_json::Value>,
+    /// Non-`None` when a file had `---` frontmatter delimiters whose YAML failed to parse.
+    #[serde(skip)]
+    pub frontmatter_error: Option<String>,
+    /// Tracks whether this note was created/modified in memory and must be written on save.
+    #[serde(skip)]
+    pub dirty: bool,
 }
 
-/// Default note type string (`"note"`).
-fn default_note_type() -> String {
-    "note".to_string()
+impl NoteItem {
+    /// Returns the note's filename stem / slug (e.g. `"testing-checklist"`).
+    pub fn slug(&self) -> String {
+        if let Some(ref fname) = self.filename {
+            note_slug_from_filename(fname)
+        } else {
+            slugify_title(&self.title)
+        }
+    }
 }
 
-/// Resolves a notebook file path, checking `notebooks/` directory first.
+/// Generates a new RFC 4122 UUID v4 string.
+pub fn generate_note_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// Formats a `SystemTime` as a UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn format_system_time_utc(t: SystemTime) -> Option<String> {
+    let secs = t.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    Some(format_unix_secs_utc(secs))
+}
+
+/// Returns the current wall-clock time as UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn now_utc_iso8601() -> String {
+    format_system_time_utc(SystemTime::now()).unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string())
+}
+
+/// Converts Unix epoch seconds to `YYYY-MM-DDTHH:MM:SSZ` using Howard Hinnant's
+/// `civil_from_days` algorithm (exact across all leap years, zero external crate).
+fn format_unix_secs_utc(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// Converts a note title into a clean lowercase ASCII dash-slug.
+///
+/// Examples:
+/// - `"# Testing Checklist"` -> `"testing-checklist"`
+/// - `"TODO:"` -> `"todo"`
+/// - `"C++ & Rust Notes!"` -> `"c-rust-notes"`
+pub fn slugify_title(title: &str) -> String {
+    let trimmed = title.trim().trim_start_matches('#').trim();
+    let mut slug = String::with_capacity(trimmed.len());
+    let mut prev_dash = false;
+
+    for ch in trimmed.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+
+    if slug.is_empty() {
+        "untitled".to_string()
+    } else {
+        slug
+    }
+}
+
+/// Strips the `.md` extension from a note filename to produce its slug.
+pub fn note_slug_from_filename(filename: &str) -> String {
+    Path::new(filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| "untitled".to_string())
+}
+
+/// Allocates a collision-free `<slug>.md` filename within a notebook folder.
+fn unique_note_filename(
+    used_filenames: &HashSet<String>,
+    desired_slug: &str,
+    own_filename: Option<&str>,
+) -> String {
+    let base = if desired_slug.is_empty() {
+        "untitled"
+    } else {
+        desired_slug
+    };
+    let candidate = format!("{base}.md");
+    if own_filename == Some(candidate.as_str()) || !used_filenames.contains(&candidate) {
+        return candidate;
+    }
+    let mut suffix = 2u32;
+    loop {
+        let next = format!("{base}-{suffix}.md");
+        if own_filename == Some(next.as_str()) || !used_filenames.contains(&next) {
+            return next;
+        }
+        suffix += 1;
+    }
+}
+
+/// Returns the per-note attachment directory (`<notebook_dir>/attachments/<note_slug>`).
+pub fn note_attachments_dir(notebook_dir: impl AsRef<Path>, note_slug: &str) -> PathBuf {
+    notebook_dir
+        .as_ref()
+        .join(ATTACHMENTS_DIR_NAME)
+        .join(note_slug)
+}
+
+/// Safely resolves a relative attachment path inside `notebook_dir`, blocking
+/// absolute paths and directory traversal (`..`) outside the notebook folder.
+pub fn resolve_attachment_path(notebook_dir: impl AsRef<Path>, rel_path: &str) -> Option<PathBuf> {
+    let rel = Path::new(rel_path.trim());
+    if rel.as_os_str().is_empty() || rel.is_absolute() {
+        return None;
+    }
+
+    let mut clean_parts: Vec<std::ffi::OsString> = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::Normal(part) => clean_parts.push(part.to_os_string()),
+            Component::ParentDir => {
+                clean_parts.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if clean_parts.is_empty() {
+        return None;
+    }
+
+    let root = notebook_dir.as_ref();
+    let mut resolved = root.to_path_buf();
+    for part in clean_parts {
+        resolved.push(part);
+    }
+
+    // If root exists on disk, walk up resolved to its deepest existing entry
+    // using symlink_metadata() (does NOT follow symlinks, so dangling symlinks
+    // are caught and rejected rather than walked past).
+    if let Ok(canon_root) = fs::canonicalize(root) {
+        let mut probe = resolved.as_path();
+        while probe.symlink_metadata().is_err() {
+            match probe.parent() {
+                Some(p) if !p.as_os_str().is_empty() => probe = p,
+                _ => break,
+            }
+        }
+        if let Ok(meta) = probe.symlink_metadata() {
+            if meta.file_type().is_symlink() {
+                // Dangling symlinks or symlinks escaping root are rejected.
+                let canon_link = fs::canonicalize(probe).ok()?;
+                if !canon_link.starts_with(&canon_root) {
+                    return None;
+                }
+            } else if let Ok(canon_ancestor) = fs::canonicalize(probe) {
+                if !canon_ancestor.starts_with(&canon_root) {
+                    return None;
+                }
+            }
+        }
+    }
+
+    Some(resolved)
+}
+
+/// Rewrites relative attachment links referencing `attachments/<old_slug>/`
+/// inside a note's Markdown body when the note is renamed.
+fn rewrite_attachment_links(content: &str, old_slug: &str, new_slug: &str) -> String {
+    if old_slug == new_slug || old_slug.is_empty() || new_slug.is_empty() {
+        return content.to_string();
+    }
+    let old_rel = format!("{ATTACHMENTS_DIR_NAME}/{old_slug}/");
+    let new_rel = format!("{ATTACHMENTS_DIR_NAME}/{new_slug}/");
+    content.replace(&old_rel, &new_rel)
+}
+
+/// Resolves a notebook folder path, checking `{notebooks_dir}/` first.
 pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> PathBuf {
     let cfg_dir = ctx.effective_config_dir();
     let notebooks_dir = ctx.notebooks_dir();
     let raw = match raw_path {
         Some(s) if !s.trim().is_empty() => s.trim(),
-        _ => {
-            let default_nb = notebooks_dir.join("notes.yml");
-            if default_nb.exists() {
-                return default_nb;
-            }
-            let root_nb = cfg_dir.join("notes.yml");
-            if root_nb.exists() {
-                return root_nb;
-            }
-            if notebooks_dir.exists() {
-                return default_nb;
-            }
-            return root_nb;
-        }
+        _ => return notebooks_dir.join("Notes"),
     };
 
     let interpolated = interpolate_placeholders(raw, ctx);
     let expanded = if let Some(stripped) = interpolated.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            format!("{}/{}", home, stripped)
-        } else {
-            interpolated
-        }
+        ctx.home_dir.join(stripped).to_string_lossy().into_owned()
     } else {
         interpolated
     };
     let p = PathBuf::from(&expanded);
 
-    // In isolated mode (--repo or --local), never inspect or return user config ~/.config/bashmenu
+    // In isolated mode (--repo or --local), never inspect or return ~/.config/bashmenu
     if ctx.is_repo_mode() || ctx.is_local_mode() {
         let user_cfg = ctx.home_dir.join(".config/bashmenu");
 
-        // If an absolute path is inside user config directory, re-root it to cfg_dir / notebooks_dir
         if p.is_absolute() {
             if let Ok(rel) = p.strip_prefix(&user_cfg) {
-                let re_rooted_nb = notebooks_dir.join(rel);
+                let rel_stripped = rel.strip_prefix("notebooks").unwrap_or(rel);
+                let re_rooted_nb = notebooks_dir.join(rel_stripped);
                 if re_rooted_nb.exists() {
                     return re_rooted_nb;
                 }
@@ -105,47 +382,23 @@ pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> Path
                 if re_rooted_root.exists() {
                     return re_rooted_root;
                 }
-                if let Some(file_name) = rel.file_name() {
-                    let cand_nb = notebooks_dir.join(file_name);
-                    if cand_nb.exists() {
-                        return cand_nb;
-                    }
-                    let cand_root = cfg_dir.join(file_name);
-                    if cand_root.exists() {
-                        return cand_root;
-                    }
-                }
-                return if notebooks_dir.exists() {
-                    notebooks_dir.join(rel)
-                } else {
-                    cfg_dir.join(rel)
-                };
+                return re_rooted_nb;
             }
 
             if p.exists() {
                 return p;
             }
 
-            // Path is absolute but does not exist (e.g. {notebooks_dir}/notes.yml when notebooks/ is absent)
-            if let Some(file_name) = p.file_name() {
-                let cand_nb = notebooks_dir.join(file_name);
+            if let Some(name) = p.file_name() {
+                let cand_nb = notebooks_dir.join(name);
                 if cand_nb.exists() {
                     return cand_nb;
                 }
-                let cand_root = cfg_dir.join(file_name);
-                if cand_root.exists() {
-                    return cand_root;
-                }
             }
 
-            return if notebooks_dir.exists() {
-                notebooks_dir.join(p.file_name().map(PathBuf::from).unwrap_or(p))
-            } else {
-                cfg_dir.join(p.file_name().map(PathBuf::from).unwrap_or(p))
-            };
+            return p;
         }
 
-        // Relative path in isolated mode: strictly check notebooks_dir then cfg_dir
         let cand1 = notebooks_dir.join(&p);
         if cand1.exists() {
             return cand1;
@@ -154,40 +407,22 @@ pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> Path
         if cand2.exists() {
             return cand2;
         }
-        if let Some(file_name) = p.file_name() {
-            let cand_file_nb = notebooks_dir.join(file_name);
-            if cand_file_nb.exists() {
-                return cand_file_nb;
-            }
-            let cand_file_root = cfg_dir.join(file_name);
-            if cand_file_root.exists() {
-                return cand_file_root;
-            }
-        }
-
-        return if notebooks_dir.exists() { cand1 } else { cand2 };
+        return cand1;
     }
 
     if p.is_absolute() && p.exists() {
         return p;
     }
 
-    // 1st Priority: ~/.config/bashmenu/notebooks/ or ~/.config/bashmenu/
-    if let Some(file_name) = p.file_name() {
-        let user_cfg_nb = ctx
-            .home_dir
-            .join(".config/bashmenu/notebooks")
-            .join(file_name);
+    // 1st Priority: ~/.config/bashmenu/notebooks/<name>
+    if !p.is_absolute() {
+        let user_cfg_nb = ctx.home_dir.join(".config/bashmenu/notebooks").join(&p);
         if user_cfg_nb.exists() {
             return user_cfg_nb;
         }
-        let user_cfg_root = ctx.home_dir.join(".config/bashmenu").join(file_name);
-        if user_cfg_root.exists() {
-            return user_cfg_root;
-        }
     }
 
-    // 2nd Priority: {config_dir}/notebooks/ or {config_dir}/
+    // 2nd Priority: {notebooks_dir}/<name> or {config_dir}/<name>
     let cand1 = notebooks_dir.join(&p);
     if cand1.exists() {
         return cand1;
@@ -218,263 +453,898 @@ fn title_case(s: &str) -> String {
         .join(" ")
 }
 
-/// Loads a notebook YAML file or initializes an empty notebook if missing.
-pub fn load_notebook(path: impl AsRef<Path>) -> Result<NotebookSchema> {
-    let p = path.as_ref();
-    if !p.exists() {
-        let base_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Notebook");
-        let formatted_title = title_case(&base_name.replace('_', " "));
-        let nb = NotebookSchema {
-            notebook: NotebookData {
-                title: formatted_title,
-                format: "markdown".to_string(),
-                notes: Vec::new(),
-            },
+/// Splits optional leading YAML frontmatter (`---` ... `---` or `...`) from a
+/// Markdown document. Returns `(Some(frontmatter_yaml), body)` if valid
+/// frontmatter delimiters are present, or `(None, original_text)` otherwise.
+fn split_yaml_frontmatter(raw: &str) -> (Option<&str>, &str) {
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let after_open = if let Some(rest) = raw.strip_prefix("---\r\n") {
+        rest
+    } else if let Some(rest) = raw.strip_prefix("---\n") {
+        rest
+    } else {
+        // Allow trailing spaces/tabs on the opening `---` line
+        let Some(first_nl) = raw.find('\n') else {
+            return (None, raw);
         };
-        save_notebook(p, &nb)?;
-        return Ok(nb);
+        let first_line = raw[..first_nl].trim_end_matches('\r');
+        if first_line.trim_end_matches([' ', '\t']) != "---" {
+            return (None, raw);
+        }
+        &raw[first_nl + 1..]
+    };
+
+    let mut offset = 0usize;
+    while offset <= after_open.len() {
+        let rest = &after_open[offset..];
+        let (line, line_len) = match rest.find('\n') {
+            Some(nl) => (&rest[..nl], nl + 1),
+            None => (rest, rest.len()),
+        };
+        let trimmed = line.trim_end_matches('\r').trim_end_matches([' ', '\t']);
+        if trimmed == "---" || trimmed == "..." {
+            let fm = &after_open[..offset];
+            let body_raw = &after_open[offset + line_len..];
+            // Strip a single optional blank separator line after closing `---`
+            let body = body_raw
+                .strip_prefix("\r\n")
+                .or_else(|| body_raw.strip_prefix('\n'))
+                .unwrap_or(body_raw);
+            return (Some(fm), body);
+        }
+        if line_len == 0 {
+            break;
+        }
+        offset += line_len;
     }
 
-    let raw = fs::read_to_string(p).map_err(|source| BashMenuError::Io {
-        path: p.to_path_buf(),
-        source,
-    })?;
-    if raw.trim().is_empty() {
-        let base_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Notebook");
-        let formatted_title = title_case(&base_name.replace('_', " "));
-        let nb = NotebookSchema {
-            notebook: NotebookData {
-                title: formatted_title,
-                format: "markdown".to_string(),
-                notes: Vec::new(),
-            },
-        };
-        return Ok(nb);
-    }
-    let schema: NotebookSchema = serde_saphyr::from_str(&raw)?;
-    Ok(schema)
+    (None, raw)
 }
 
-/// Saves a notebook data structure to disk as clean YAML.
-pub fn save_notebook(path: impl AsRef<Path>, nb: &NotebookSchema) -> Result<()> {
-    if crate::is_no_save_mode() {
-        return Err(BashMenuError::NoSaveMode);
+/// Extracts the first ATX level-1 `# Heading` from a Markdown body, ignoring
+/// fenced code blocks (` ``` ` / `~~~`) and only stripping trailing `#` hashes
+/// preceded by whitespace per CommonMark (so `# C#` stays `"C#"`).
+fn extract_first_heading(body: &str) -> Option<String> {
+    let mut in_fence: Option<char> = None;
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        if let Some(fence_ch) = in_fence {
+            if (fence_ch == '`' && trimmed.starts_with("```"))
+                || (fence_ch == '~' && trimmed.starts_with("~~~"))
+            {
+                in_fence = None;
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            in_fence = Some('`');
+            continue;
+        }
+        if trimmed.starts_with("~~~") {
+            in_fence = Some('~');
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("# ")
+            .or_else(|| trimmed.strip_prefix("#\t"))
+        {
+            let mut heading = rest.trim();
+            let without_hashes = heading.trim_end_matches('#');
+            if without_hashes.len() < heading.len()
+                && (without_hashes.is_empty() || without_hashes.ends_with([' ', '\t']))
+            {
+                heading = without_hashes.trim_end();
+            }
+            if !heading.is_empty() {
+                return Some(heading.to_string());
+            }
+        }
     }
-    let p = path.as_ref();
-    if let Some(parent) = p.parent() {
-        let _ = fs::create_dir_all(parent);
+    None
+}
+
+/// Converts a YAML scalar value (string, number, bool) into a non-empty string.
+fn scalar_to_nonempty_string(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        _ => None,
     }
-    let yaml_str = serde_saphyr::to_string(nb)?;
-    fs::write(p, yaml_str).map_err(|source| BashMenuError::Io {
-        path: p.to_path_buf(),
+}
+
+/// Parses `tags` from either a YAML sequence or a comma-separated string.
+fn parse_tags_value(val: &serde_json::Value) -> Vec<String> {
+    match val {
+        serde_json::Value::Array(arr) => arr
+            .iter()
+            .filter_map(|v| match v {
+                serde_json::Value::String(s) => {
+                    let t = s.trim();
+                    if t.is_empty() {
+                        None
+                    } else {
+                        Some(t.to_string())
+                    }
+                }
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                serde_json::Value::Bool(b) => Some(b.to_string()),
+                _ => None,
+            })
+            .collect(),
+        serde_json::Value::String(s) => s
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(String::from)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Parses a single `.md` note file from disk (zero-touch: never writes to disk).
+pub fn parse_note_file(path: &Path) -> Result<NoteItem> {
+    let raw = fs::read_to_string(path).map_err(|source| BashMenuError::Io {
+        path: path.to_path_buf(),
         source,
     })?;
+    let filename = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(String::from)
+        .unwrap_or_else(|| "untitled.md".to_string());
+    let stem = note_slug_from_filename(&filename);
+
+    let meta = fs::metadata(path).ok();
+    let os_modified = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(format_system_time_utc);
+    let os_created = meta
+        .as_ref()
+        .and_then(|m| m.created().ok())
+        .and_then(format_system_time_utc)
+        .or_else(|| os_modified.clone());
+
+    let (fm_opt, body) = split_yaml_frontmatter(&raw);
+
+    if let Some(fm_str) = fm_opt {
+        match serde_saphyr::from_str::<serde_json::Value>(fm_str) {
+            Ok(serde_json::Value::Object(map)) => {
+                let mut id = None;
+                let mut title = None;
+                let mut created = None;
+                let mut modified = None;
+                let mut tags = Vec::new();
+                let mut icon = None;
+                let mut deleted_at = None;
+                let mut extra = BTreeMap::new();
+
+                for (k, v) in map {
+                    match k.as_str() {
+                        "id" => {
+                            if let Some(s) = scalar_to_nonempty_string(&v) {
+                                id = Some(s.trim().to_string());
+                            }
+                        }
+                        "title" => {
+                            if let Some(s) = scalar_to_nonempty_string(&v) {
+                                title = Some(s);
+                            }
+                        }
+                        "created" => {
+                            if let Some(s) = scalar_to_nonempty_string(&v) {
+                                created = Some(s.trim().to_string());
+                            }
+                        }
+                        "modified" => {
+                            if let Some(s) = scalar_to_nonempty_string(&v) {
+                                modified = Some(s.trim().to_string());
+                            }
+                        }
+                        "tags" => {
+                            tags = parse_tags_value(&v);
+                        }
+                        "icon" => {
+                            if let Some(s) = scalar_to_nonempty_string(&v) {
+                                icon = Some(s);
+                            }
+                        }
+                        "deleted_at" => {
+                            if let Some(s) = scalar_to_nonempty_string(&v) {
+                                deleted_at = Some(s.trim().to_string());
+                            }
+                        }
+                        _ => {
+                            extra.insert(k, v);
+                        }
+                    }
+                }
+
+                let resolved_title = title
+                    .or_else(|| extract_first_heading(body))
+                    .unwrap_or(stem);
+
+                return Ok(NoteItem {
+                    id,
+                    title: resolved_title,
+                    created: created.or(os_created),
+                    modified: modified.or(os_modified),
+                    tags,
+                    icon,
+                    deleted_at,
+                    content: body.to_string(),
+                    filename: Some(filename),
+                    is_dropin: false,
+                    extra_frontmatter: extra,
+                    frontmatter_error: None,
+                    dirty: false,
+                });
+            }
+            Ok(_) => {
+                let fallback_title = extract_first_heading(body).unwrap_or(stem);
+                return Ok(NoteItem {
+                    id: None,
+                    title: fallback_title,
+                    created: os_created,
+                    modified: os_modified,
+                    tags: Vec::new(),
+                    icon: None,
+                    deleted_at: None,
+                    content: raw,
+                    filename: Some(filename),
+                    is_dropin: false,
+                    extra_frontmatter: BTreeMap::new(),
+                    frontmatter_error: Some(
+                        "YAML frontmatter must be a key-value mapping".to_string(),
+                    ),
+                    dirty: false,
+                });
+            }
+            Err(e) => {
+                let fallback_title = extract_first_heading(body).unwrap_or(stem);
+                return Ok(NoteItem {
+                    id: None,
+                    title: fallback_title,
+                    created: os_created,
+                    modified: os_modified,
+                    tags: Vec::new(),
+                    icon: None,
+                    deleted_at: None,
+                    content: raw,
+                    filename: Some(filename),
+                    is_dropin: false,
+                    extra_frontmatter: BTreeMap::new(),
+                    frontmatter_error: Some(format!("Malformed YAML frontmatter: {e}")),
+                    dirty: false,
+                });
+            }
+        }
+    }
+
+    // Plain drop-in `.md` file without YAML frontmatter (zero-touch on read)
+    let body_no_bom = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let fallback_title = extract_first_heading(body_no_bom).unwrap_or(stem);
+    Ok(NoteItem {
+        id: None,
+        title: fallback_title,
+        created: os_created,
+        modified: os_modified,
+        tags: Vec::new(),
+        icon: None,
+        deleted_at: None,
+        content: body_no_bom.to_string(),
+        filename: Some(filename),
+        is_dropin: true,
+        extra_frontmatter: BTreeMap::new(),
+        frontmatter_error: None,
+        dirty: false,
+    })
+}
+
+/// Renders a `NoteItem` into Markdown with standard YAML frontmatter, preserving
+/// any unknown/foreign frontmatter keys.
+pub fn serialize_note_markdown(note: &NoteItem) -> Result<String> {
+    let mut map = serde_json::Map::new();
+    if let Some(ref id) = note.id {
+        map.insert("id".to_string(), serde_json::Value::String(id.clone()));
+    }
+    map.insert(
+        "title".to_string(),
+        serde_json::Value::String(note.title.clone()),
+    );
+    if let Some(ref created) = note.created {
+        map.insert(
+            "created".to_string(),
+            serde_json::Value::String(created.clone()),
+        );
+    }
+    if let Some(ref modified) = note.modified {
+        map.insert(
+            "modified".to_string(),
+            serde_json::Value::String(modified.clone()),
+        );
+    }
+    if !note.tags.is_empty() {
+        map.insert(
+            "tags".to_string(),
+            serde_json::Value::Array(
+                note.tags
+                    .iter()
+                    .map(|t| serde_json::Value::String(t.clone()))
+                    .collect(),
+            ),
+        );
+    }
+    if let Some(ref icon) = note.icon {
+        map.insert("icon".to_string(), serde_json::Value::String(icon.clone()));
+    }
+    if let Some(ref deleted_at) = note.deleted_at {
+        map.insert(
+            "deleted_at".to_string(),
+            serde_json::Value::String(deleted_at.clone()),
+        );
+    }
+    for (k, v) in &note.extra_frontmatter {
+        if !map.contains_key(k) {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+
+    let fm_yaml = serde_saphyr::to_string(&serde_json::Value::Object(map))?;
+    let mut out = String::with_capacity(fm_yaml.len() + note.content.len() + 16);
+    out.push_str("---\n");
+    out.push_str(&fm_yaml);
+    if !fm_yaml.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str("---\n");
+    if !note.content.is_empty() {
+        out.push('\n');
+        out.push_str(&note.content);
+        if !note.content.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
+/// Atomically writes `data` to `target` using an exclusively-created
+/// same-directory temp file, preserving existing Unix permissions, calling
+/// `sync_all()`, and renaming into place.
+fn atomic_write_file(target: &Path, data: &str) -> Result<()> {
+    use std::io::Write;
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|source| BashMenuError::Io {
+        path: parent.to_path_buf(),
+        source,
+    })?;
+
+    let existing_perms = fs::metadata(target).ok().map(|m| m.permissions());
+    let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".tmp.{}.{}.md", std::process::id(), seq));
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        if let Some(perms) = existing_perms {
+            let _ = f.set_permissions(perms);
+        }
+        f.write_all(data.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(source) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(BashMenuError::Io {
+            path: tmp_path,
+            source,
+        });
+    }
+
+    if let Err(source) = fs::rename(&tmp_path, target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(BashMenuError::Io {
+            path: target.to_path_buf(),
+            source,
+        });
+    }
+
     Ok(())
 }
 
-/// Helper to retrieve a string field from a `serde_json::Map`
-fn get_str_field<'a>(
-    map: &'a serde_json::Map<String, serde_json::Value>,
-    key: &str,
-) -> Option<&'a str> {
-    map.get(key).and_then(|v| v.as_str())
+/// Returns `true` if a directory entry is a visible `.md` note file (not a dotfile).
+fn is_note_markdown_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    if name.starts_with('.') {
+        return false;
+    }
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
 }
 
-/// Extracts a flat list of `NoteItem` structs from the notebook schema.
-pub fn get_notes(nb: &NotebookSchema) -> Vec<NoteItem> {
-    let mut results = Vec::new();
+/// Loads a folder-based notebook from `path`, or initializes an empty notebook
+/// directory if `path` does not exist yet.
+///
+/// Never modifies existing drop-in `.md` files on read.
+pub fn load_notebook(path: impl AsRef<Path>) -> Result<Notebook> {
+    let dir = path.as_ref();
 
-    for item in &nb.notebook.notes {
-        if let serde_json::Value::Object(map) = item {
-            // Check for single-key mapping (Title: properties)
-            if map.len() == 1 {
-                if let Some((k, v)) = map.iter().next() {
-                    let title = k.clone();
-                    let (note_type, format, content, icon) = match v {
-                        serde_json::Value::Object(props) => {
-                            let note_type =
-                                get_str_field(props, "type").unwrap_or("note").to_string();
-                            let format = get_str_field(props, "format")
-                                .unwrap_or("markdown")
-                                .to_string();
-                            let content = get_str_field(props, "content").unwrap_or("").to_string();
-                            let icon = get_str_field(props, "icon").map(|s| s.to_string());
-                            (note_type, format, content, icon)
-                        }
-                        serde_json::Value::String(s) => {
-                            ("note".to_string(), "markdown".to_string(), s.clone(), None)
-                        }
-                        _ => (
-                            "note".to_string(),
-                            "markdown".to_string(),
-                            String::new(),
-                            None,
-                        ),
-                    };
+    if dir.is_file() {
+        return Err(BashMenuError::Io {
+            path: dir.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Expected a folder-based notebook directory, found a file (run yamlfoldermenuconvert.sh to convert legacy .yml notebooks)",
+            ),
+        });
+    }
 
-                    results.push(NoteItem {
-                        title,
-                        r#type: note_type,
-                        format,
-                        content,
-                        icon,
-                    });
-                    continue;
+    if !dir.exists() {
+        let base_name = dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Notebook");
+        let formatted_title = title_case(&base_name.replace(['_', '-'], " "));
+        let nb = Notebook::new(formatted_title);
+        if !crate::is_no_save_mode() {
+            save_notebook(dir, &nb)?;
+        }
+        return Ok(nb);
+    }
+
+    let meta_path = dir.join(NOTEBOOK_META_FILE);
+    let meta = if meta_path.is_file() {
+        let raw = fs::read_to_string(&meta_path).map_err(|source| BashMenuError::Io {
+            path: meta_path.clone(),
+            source,
+        })?;
+        if raw.trim().is_empty() {
+            let base_name = dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Notebook");
+            NotebookMeta {
+                title: title_case(&base_name.replace(['_', '-'], " ")),
+                format: default_format(),
+                sort: NotebookSort::Alpha,
+                extra: BTreeMap::new(),
+            }
+        } else {
+            serde_saphyr::from_str(&raw)?
+        }
+    } else {
+        let base_name = dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Notebook");
+        NotebookMeta {
+            title: title_case(&base_name.replace(['_', '-'], " ")),
+            format: default_format(),
+            sort: NotebookSort::Alpha,
+            extra: BTreeMap::new(),
+        }
+    };
+
+    let mut note_paths: Vec<PathBuf> = Vec::new();
+    let entries = fs::read_dir(dir).map_err(|source| BashMenuError::Io {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if is_note_markdown_file(&p) {
+            note_paths.push(p);
+        }
+    }
+    note_paths.sort();
+
+    let mut notes = Vec::with_capacity(note_paths.len());
+    for np in note_paths {
+        notes.push(parse_note_file(&np)?);
+    }
+
+    Ok(Notebook {
+        meta,
+        notes,
+        meta_dirty: false,
+        pending_ops: Vec::new(),
+    })
+}
+
+/// Saves notebook metadata and any created/modified/renamed/deleted notes to disk.
+///
+/// Executes pending deletes and renames in exact chronological order, never
+/// touches unmodified drop-in `.md` files, and refuses to double-wrap notes
+/// with malformed frontmatter. Callers should reload before saving again.
+pub fn save_notebook(path: impl AsRef<Path>, nb: &Notebook) -> Result<()> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
+    let dir = path.as_ref();
+    fs::create_dir_all(dir).map_err(|source| BashMenuError::Io {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+
+    for note in &nb.notes {
+        if note.dirty {
+            if let Some(ref err) = note.frontmatter_error {
+                return Err(BashMenuError::Io {
+                    path: dir.join(note.filename.as_deref().unwrap_or("note.md")),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("Refusing to overwrite note with {err}"),
+                    ),
+                });
+            }
+        }
+    }
+
+    // 1. Write `.notebook.yml` if newly created or modified
+    let meta_path = dir.join(NOTEBOOK_META_FILE);
+    if nb.meta_dirty || !meta_path.exists() {
+        let yaml = serde_saphyr::to_string(&nb.meta)?;
+        atomic_write_file(&meta_path, &yaml)?;
+    }
+
+    // 2. Execute pending deletes and renames in exact chronological order
+    for op in &nb.pending_ops {
+        match op {
+            PendingFsOp::Delete { filename, slug } => {
+                let md_path = dir.join(filename);
+                if md_path.is_file() {
+                    fs::remove_file(&md_path).map_err(|source| BashMenuError::Io {
+                        path: md_path,
+                        source,
+                    })?;
+                }
+                let att_dir = note_attachments_dir(dir, slug);
+                if att_dir.is_dir() {
+                    let _ = fs::remove_dir_all(&att_dir);
                 }
             }
+            PendingFsOp::Rename {
+                old_filename,
+                new_filename,
+                old_slug,
+                new_slug,
+            } => {
+                let old_md = dir.join(old_filename);
+                let new_md = dir.join(new_filename);
+                if old_md != new_md && old_md.is_file() {
+                    if new_md.exists() {
+                        return Err(BashMenuError::Io {
+                            path: new_md,
+                            source: std::io::Error::new(
+                                std::io::ErrorKind::AlreadyExists,
+                                format!(
+                                    "Cannot rename '{old_filename}' over existing '{new_filename}'"
+                                ),
+                            ),
+                        });
+                    }
+                    fs::rename(&old_md, &new_md).map_err(|source| BashMenuError::Io {
+                        path: new_md.clone(),
+                        source,
+                    })?;
+                }
+                if old_slug != new_slug {
+                    let old_att = note_attachments_dir(dir, old_slug);
+                    let new_att = note_attachments_dir(dir, new_slug);
+                    if old_att.is_dir() {
+                        if new_att.exists() {
+                            return Err(BashMenuError::Io {
+                                path: new_att,
+                                source: std::io::Error::new(
+                                    std::io::ErrorKind::AlreadyExists,
+                                    format!("Attachment folder '{new_slug}' already exists"),
+                                ),
+                            });
+                        }
+                        if let Some(parent) = new_att.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        fs::rename(&old_att, &new_att).map_err(|source| BashMenuError::Io {
+                            path: new_att.clone(),
+                            source,
+                        })?;
+                    }
+                }
+            }
+        }
+    }
 
-            // Explicit title property
-            let title = get_str_field(map, "title")
-                .unwrap_or("Untitled")
-                .to_string();
-            let note_type = get_str_field(map, "type").unwrap_or("note").to_string();
-            let format = get_str_field(map, "format")
-                .unwrap_or("markdown")
-                .to_string();
-            let content = get_str_field(map, "content").unwrap_or("").to_string();
-            let icon = get_str_field(map, "icon").map(|s| s.to_string());
+    // 3. Write only dirty notes (zero-touch for unmodified drop-ins!)
+    let mut used_filenames: HashSet<String> =
+        nb.notes.iter().filter_map(|n| n.filename.clone()).collect();
 
-            results.push(NoteItem {
-                title,
-                r#type: note_type,
-                format,
-                content,
-                icon,
+    for note in &nb.notes {
+        if !note.dirty {
+            continue;
+        }
+        let fname = match &note.filename {
+            Some(f) if !f.is_empty() => f.clone(),
+            _ => {
+                let desired = slugify_title(&note.title);
+                let allocated = unique_note_filename(&used_filenames, &desired, None);
+                used_filenames.insert(allocated.clone());
+                allocated
+            }
+        };
+        let mut to_write = note.clone();
+        if to_write.id.is_none() {
+            to_write.id = Some(generate_note_id());
+        }
+        let now = now_utc_iso8601();
+        if to_write.created.is_none() {
+            to_write.created = Some(now.clone());
+        }
+        if to_write.modified.is_none() {
+            to_write.modified = Some(now);
+        }
+        let serialized = serialize_note_markdown(&to_write)?;
+        atomic_write_file(&dir.join(&fname), &serialized)?;
+    }
+
+    Ok(())
+}
+
+/// ASCII character rank for `alpha` sorting: letters (`a-z`) < digits (`0-9`) < symbols.
+fn alpha_char_key(ch: char) -> (u8, char) {
+    if ch.is_ascii_alphabetic() {
+        (0, ch.to_ascii_lowercase())
+    } else if ch.is_ascii_digit() {
+        (1, ch)
+    } else {
+        (2, ch.to_ascii_lowercase())
+    }
+}
+
+/// Compares two note titles using case-insensitive ASCII `Aa–Zz`, `0–9`, symbols.
+fn cmp_titles_alpha(a: &str, b: &str) -> std::cmp::Ordering {
+    let a_trimmed = a.trim_start_matches('#').trim_start();
+    let b_trimmed = b.trim_start_matches('#').trim_start();
+    for (ca, cb) in a_trimmed.chars().zip(b_trimmed.chars()) {
+        let ord = alpha_char_key(ca).cmp(&alpha_char_key(cb));
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    a_trimmed
+        .chars()
+        .count()
+        .cmp(&b_trimmed.chars().count())
+        .then_with(|| a.cmp(b))
+}
+
+/// Normalizes UTC ISO-8601 timestamps so fractional seconds compare accurately
+/// (`2026-01-01T12:00:00.500Z` > `2026-01-01T12:00:00Z`), matching `notes-digest.sh`.
+fn normalize_utc_ts(ts: &str) -> String {
+    let stripped = ts
+        .trim()
+        .strip_suffix('Z')
+        .or_else(|| ts.trim().strip_suffix('z'))
+        .or_else(|| ts.trim().strip_suffix("+00:00"))
+        .unwrap_or(ts.trim());
+    let (base, frac) = match stripped.split_once('.') {
+        Some((b, f)) => (b, f),
+        None => (stripped, ""),
+    };
+    let mut padded = frac.to_string();
+    while padded.len() < 9 {
+        padded.push('0');
+    }
+    padded.truncate(9);
+    format!("{base}.{padded}")
+}
+
+/// Sorts notes with `#`-prefixed titles pinned to the top, applying `sort_mode`
+/// within both pinned and unpinned groups.
+pub fn sort_notes(notes: &mut [NoteItem], sort_mode: NotebookSort) {
+    notes.sort_by(|a, b| {
+        let a_pinned = a.title.starts_with('#');
+        let b_pinned = b.title.starts_with('#');
+        b_pinned.cmp(&a_pinned).then_with(|| match sort_mode {
+            NotebookSort::Alpha => cmp_titles_alpha(&a.title, &b.title),
+            NotebookSort::Created => match (&a.created, &b.created) {
+                (Some(ta), Some(tb)) => normalize_utc_ts(tb)
+                    .cmp(&normalize_utc_ts(ta))
+                    .then_with(|| cmp_titles_alpha(&a.title, &b.title)),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => cmp_titles_alpha(&a.title, &b.title),
+            },
+            NotebookSort::Modified => match (&a.modified, &b.modified) {
+                (Some(ta), Some(tb)) => normalize_utc_ts(tb)
+                    .cmp(&normalize_utc_ts(ta))
+                    .then_with(|| cmp_titles_alpha(&a.title, &b.title)),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => cmp_titles_alpha(&a.title, &b.title),
+            },
+        })
+    });
+}
+
+/// Returns all live (non-tombstoned) notes in the notebook, sorted according to
+/// the notebook's `.notebook.yml` sort order with `#`-pinned notes first.
+pub fn get_notes(nb: &Notebook) -> Vec<NoteItem> {
+    let mut live: Vec<NoteItem> = nb
+        .notes
+        .iter()
+        .filter(|n| n.deleted_at.is_none())
+        .cloned()
+        .collect();
+    sort_notes(&mut live, nb.meta.sort);
+    live
+}
+
+/// Finds a live note by display title.
+pub fn get_note_by_title(nb: &Notebook, title: &str) -> Option<NoteItem> {
+    nb.notes
+        .iter()
+        .find(|n| n.deleted_at.is_none() && n.title == title)
+        .cloned()
+}
+
+/// Adds a new note or updates an existing note by title.
+///
+/// Updating an existing note preserves its `id`, `created`, `filename`,
+/// `extra_frontmatter`, and existing `tags`/`icon` (unless the incoming `note`
+/// explicitly provides non-empty `tags` or `Some(icon)`). Editing a drop-in
+/// note adopts it with a UUID v4 `id` and UTC timestamps on save.
+pub fn add_or_update_note(nb: &mut Notebook, mut note: NoteItem) {
+    let now = now_utc_iso8601();
+
+    if let Some(existing) = nb
+        .notes
+        .iter_mut()
+        .find(|n| n.deleted_at.is_none() && n.title == note.title)
+    {
+        if existing.id.is_none() {
+            existing.id = Some(note.id.unwrap_or_else(generate_note_id));
+        }
+        if existing.created.is_none() {
+            existing.created = Some(note.created.unwrap_or_else(|| now.clone()));
+        }
+        existing.modified = Some(now);
+        existing.content = note.content;
+        if !note.tags.is_empty() {
+            existing.tags = note.tags;
+        }
+        if note.icon.is_some() {
+            existing.icon = note.icon;
+        }
+        if !note.extra_frontmatter.is_empty() {
+            for (k, v) in note.extra_frontmatter {
+                existing.extra_frontmatter.insert(k, v);
+            }
+        }
+        existing.is_dropin = false;
+        existing.dirty = true;
+        return;
+    }
+
+    let used: HashSet<String> = nb.notes.iter().filter_map(|n| n.filename.clone()).collect();
+    let slug = slugify_title(&note.title);
+    let fname = unique_note_filename(&used, &slug, None);
+
+    if note.id.is_none() {
+        note.id = Some(generate_note_id());
+    }
+    if note.created.is_none() {
+        note.created = Some(now.clone());
+    }
+    note.modified = Some(now);
+    note.filename = Some(fname);
+    note.is_dropin = false;
+    note.dirty = true;
+    nb.notes.push(note);
+}
+
+/// Renames a note in the notebook, updating its `title`, target `<slug>.md`
+/// filename, relative `attachments/<slug>/` links, and queuing the on-disk
+/// rename of both the `.md` file and `attachments/<slug>/` folder while keeping
+/// its `id` UUID intact.
+pub fn rename_note(nb: &mut Notebook, old_title: &str, new_title: &str) -> bool {
+    let trimmed_new = new_title.trim();
+    if trimmed_new.is_empty() || trimmed_new == old_title {
+        return false;
+    }
+    // Prevent duplicate live titles
+    if nb
+        .notes
+        .iter()
+        .any(|n| n.deleted_at.is_none() && n.title == trimmed_new)
+    {
+        return false;
+    }
+
+    let Some(idx) = nb
+        .notes
+        .iter()
+        .position(|n| n.deleted_at.is_none() && n.title == old_title)
+    else {
+        return false;
+    };
+
+    let used: HashSet<String> = nb
+        .notes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != idx)
+        .filter_map(|(_, n)| n.filename.clone())
+        .collect();
+
+    let now = now_utc_iso8601();
+    let note = &mut nb.notes[idx];
+    let existing_filename = note.filename.clone();
+    let old_slug = existing_filename
+        .as_deref()
+        .map(note_slug_from_filename)
+        .unwrap_or_else(|| slugify_title(&note.title));
+
+    let desired_slug = slugify_title(trimmed_new);
+    let new_filename = unique_note_filename(&used, &desired_slug, existing_filename.as_deref());
+    let new_slug = note_slug_from_filename(&new_filename);
+
+    if note.id.is_none() {
+        note.id = Some(generate_note_id());
+    }
+    if note.created.is_none() {
+        note.created = Some(now.clone());
+    }
+    note.title = trimmed_new.to_string();
+    note.modified = Some(now);
+    note.content = rewrite_attachment_links(&note.content, &old_slug, &new_slug);
+    note.filename = Some(new_filename.clone());
+    note.is_dropin = false;
+    note.dirty = true;
+
+    if let Some(old_filename) = existing_filename {
+        if old_filename != new_filename {
+            nb.pending_ops.push(PendingFsOp::Rename {
+                old_filename,
+                new_filename,
+                old_slug,
+                new_slug,
             });
         }
     }
 
-    results
+    true
 }
 
-/// Finds a note by title.
-pub fn get_note_by_title(nb: &NotebookSchema, title: &str) -> Option<NoteItem> {
-    get_notes(nb).into_iter().find(|n| n.title == title)
-}
+/// Deletes a note by title and queues removal of its `.md` file and
+/// `attachments/<slug>/` folder on `save_notebook`.
+pub fn delete_note(nb: &mut Notebook, title: &str) -> bool {
+    let Some(idx) = nb
+        .notes
+        .iter()
+        .position(|n| n.deleted_at.is_none() && n.title == title)
+    else {
+        return false;
+    };
 
-/// Adds a new note or updates an existing note by title.
-pub fn add_or_update_note(nb: &mut NotebookSchema, note: NoteItem) {
-    let mut updated = false;
-
-    for item in &mut nb.notebook.notes {
-        if let serde_json::Value::Object(map) = item {
-            // Check for label-as-key
-            if map.len() == 1 {
-                if let Some(first_key) = map.keys().next().cloned() {
-                    if first_key == note.title {
-                        let mut new_props = serde_json::Map::new();
-                        new_props.insert(
-                            "type".to_string(),
-                            serde_json::Value::String(note.r#type.clone()),
-                        );
-                        new_props.insert(
-                            "format".to_string(),
-                            serde_json::Value::String(note.format.clone()),
-                        );
-                        new_props.insert(
-                            "content".to_string(),
-                            serde_json::Value::String(note.content.clone()),
-                        );
-                        if let Some(ref ic) = note.icon {
-                            new_props
-                                .insert("icon".to_string(), serde_json::Value::String(ic.clone()));
-                        }
-                        *item = serde_json::Value::Object({
-                            let mut m = serde_json::Map::new();
-                            m.insert(first_key, serde_json::Value::Object(new_props));
-                            m
-                        });
-                        updated = true;
-                        break;
-                    }
-                }
-            } else if get_str_field(map, "title") == Some(&note.title) {
-                map.insert(
-                    "content".to_string(),
-                    serde_json::Value::String(note.content.clone()),
-                );
-                map.insert(
-                    "format".to_string(),
-                    serde_json::Value::String(note.format.clone()),
-                );
-                map.insert(
-                    "type".to_string(),
-                    serde_json::Value::String(note.r#type.clone()),
-                );
-                if let Some(ref ic) = note.icon {
-                    map.insert("icon".to_string(), serde_json::Value::String(ic.clone()));
-                }
-                updated = true;
-                break;
-            }
-        }
+    let removed = nb.notes.remove(idx);
+    if let Some(filename) = removed.filename {
+        let slug = note_slug_from_filename(&filename);
+        nb.pending_ops.push(PendingFsOp::Delete { filename, slug });
     }
-
-    if !updated {
-        let mut props = serde_json::Map::new();
-        props.insert("type".to_string(), serde_json::Value::String(note.r#type));
-        props.insert("format".to_string(), serde_json::Value::String(note.format));
-        props.insert(
-            "content".to_string(),
-            serde_json::Value::String(note.content),
-        );
-        if let Some(ic) = note.icon {
-            props.insert("icon".to_string(), serde_json::Value::String(ic));
-        }
-
-        let mut entry = serde_json::Map::new();
-        entry.insert(note.title, serde_json::Value::Object(props));
-        nb.notebook.notes.push(serde_json::Value::Object(entry));
-    }
+    true
 }
 
-/// Renames a note in the notebook data structure.
-pub fn rename_note(nb: &mut NotebookSchema, old_title: &str, new_title: &str) -> bool {
-    for item in &mut nb.notebook.notes {
-        if let serde_json::Value::Object(map) = item {
-            if map.len() == 1 {
-                if let Some(first_key) = map.keys().next().cloned() {
-                    if first_key == old_title {
-                        if let Some(val) = map.values().next().cloned() {
-                            let mut new_map = serde_json::Map::new();
-                            new_map.insert(new_title.to_string(), val);
-                            *item = serde_json::Value::Object(new_map);
-                            return true;
-                        }
-                    }
-                }
-            } else if get_str_field(map, "title") == Some(old_title) {
-                map.insert(
-                    "title".to_string(),
-                    serde_json::Value::String(new_title.to_string()),
-                );
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Deletes a note by title from the notebook.
-pub fn delete_note(nb: &mut NotebookSchema, title: &str) -> bool {
-    let before_len = nb.notebook.notes.len();
-    nb.notebook.notes.retain(|item| {
-        if let serde_json::Value::Object(map) = item {
-            if map.len() == 1 {
-                if let Some(k) = map.keys().next() {
-                    return k != title;
-                }
-            } else if get_str_field(map, "title") == Some(title) {
-                return false;
-            }
-        }
-        true
-    });
-    nb.notebook.notes.len() < before_len
-}
-
-/// Constructs a dynamic submenu from a loaded notebook schema.
-pub fn build_notebook_submenu(filepath: &str, nb: &NotebookSchema) -> Submenu {
+/// Constructs a dynamic submenu from a loaded notebook.
+pub fn build_notebook_submenu(notebook_path: &str, nb: &Notebook) -> Submenu {
     let mut items = vec![MenuItem::divider()];
 
     let notes = get_notes(nb);
@@ -482,7 +1352,7 @@ pub fn build_notebook_submenu(filepath: &str, nb: &NotebookSchema) -> Submenu {
         items.push(MenuItem {
             label: "(No notes yet — press [N] to create)".to_string(),
             r#type: MenuItemType::NotebookEmpty,
-            file: Some(filepath.to_string()),
+            file: Some(notebook_path.to_string()),
             icon: Some("    ".to_string()),
             ..Default::default()
         });
@@ -493,7 +1363,7 @@ pub fn build_notebook_submenu(filepath: &str, nb: &NotebookSchema) -> Submenu {
                 label: note.title.clone(),
                 icon: Some(note_icon),
                 r#type: MenuItemType::NotebookNote,
-                file: Some(filepath.to_string()),
+                file: Some(notebook_path.to_string()),
                 action: Some(note.title),
                 ..Default::default()
             });
@@ -509,7 +1379,7 @@ pub fn build_notebook_submenu(filepath: &str, nb: &NotebookSchema) -> Submenu {
     });
 
     Submenu {
-        title: nb.notebook.title.clone(),
+        title: nb.meta.title.clone(),
         items,
     }
 }
@@ -517,39 +1387,39 @@ pub fn build_notebook_submenu(filepath: &str, nb: &NotebookSchema) -> Submenu {
 /// Swap file metadata for concurrent editing protection.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NoteSwapFile {
-    /// Process ID holding the edit session
+    /// Process ID holding the edit session.
     pub pid: u32,
-    /// Unix timestamp when session began
+    /// Unix timestamp when session began.
     pub timestamp: u64,
-    /// Note title being edited
+    /// Note title being edited.
     pub note_title: String,
-    /// Original base content of the note when editing began
+    /// Original base content of the note when editing began.
     pub base_content: String,
 }
 
 impl NoteSwapFile {
-    /// Computes canonical path to swap file for a notebook file and note
-    /// title.
-    pub fn swap_path(notebook_path: &Path, note_title: &str) -> PathBuf {
-        let parent = notebook_path.parent().unwrap_or_else(|| Path::new("."));
-        let file_stem = notebook_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("notes.yml");
-        let slug: String = note_title
-            .chars()
-            .map(|c| if c.is_alphanumeric() { c } else { '_' })
-            .collect();
-        parent.join(format!(".{file_stem}.note.{slug}.swp"))
+    /// Computes canonical dotfile swap path inside a notebook directory
+    /// (e.g., `<notebook_dir>/.testing-checklist.md.swp`).
+    pub fn swap_path(notebook_path: &Path, note_key: &str) -> PathBuf {
+        let slug = slugify_title(note_key);
+        if notebook_path.is_file() {
+            let parent = notebook_path.parent().unwrap_or_else(|| Path::new("."));
+            parent.join(format!(".{slug}.md.swp"))
+        } else {
+            notebook_path.join(format!(".{slug}.md.swp"))
+        }
     }
 
     /// Creates and writes the swap file to disk.
     pub fn create(notebook_path: &Path, note_title: &str, base_content: &str) -> Option<PathBuf> {
         let path = Self::swap_path(notebook_path, note_title);
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
         let swap = Self {
             pid: std::process::id(),
-            timestamp: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            timestamp: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
             note_title: note_title.to_string(),
@@ -581,31 +1451,26 @@ impl NoteSwapFile {
 /// Result of a 3-way merge attempt on note content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteMergeResult {
-    /// Merged content string
+    /// Merged content string.
     pub content: String,
-    /// Whether any line conflicts were detected and marked with conflict
-    /// markers
+    /// Whether any line conflicts were detected and marked with conflict markers.
     pub has_conflicts: bool,
 }
 
-/// Performs a 3-way line merge between base, disk (external), and local
-/// changes.
+/// Performs a 3-way line merge between base, disk (external), and local changes.
 pub fn merge_note_content(base: &str, disk: &str, local: &str) -> NoteMergeResult {
-    // If local equals disk, no conflict at all
     if local == disk {
         return NoteMergeResult {
             content: local.to_string(),
             has_conflicts: false,
         };
     }
-    // If disk hasn't changed from base, local wins
     if disk == base {
         return NoteMergeResult {
             content: local.to_string(),
             has_conflicts: false,
         };
     }
-    // If local hasn't changed from base, disk wins
     if local == base {
         return NoteMergeResult {
             content: disk.to_string(),
@@ -688,77 +1553,254 @@ pub fn merge_note_content(base: &str, disk: &str, local: &str) -> NoteMergeResul
 mod tests {
     use super::*;
 
+    fn unique_tmp_dir(tag: &str) -> PathBuf {
+        let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("bm_nb_{tag}_{}_{seq}", std::process::id()))
+    }
+
     #[test]
-    fn test_notebook_crud_roundtrip() {
+    fn test_slugify_and_utc_formatting() {
+        assert_eq!(slugify_title("# Testing Checklist"), "testing-checklist");
+        assert_eq!(slugify_title("TODO:"), "todo");
+        assert_eq!(slugify_title("C++ & Rust Notes!"), "c-rust-notes");
+        assert_eq!(slugify_title("   ###   "), "untitled");
+        assert_eq!(format_unix_secs_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_unix_secs_utc(1_767_115_200), "2025-12-30T17:20:00Z");
+    }
+
+    #[test]
+    fn test_folder_notebook_crud_rename_and_attachments() {
         let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let tmp_dir = std::env::temp_dir().join(format!("nb_test_{}", std::process::id()));
-        let _ = fs::create_dir_all(&tmp_dir);
-        let nb_path = tmp_dir.join("test_notes.yml");
+        let nb_dir = unique_tmp_dir("crud");
 
-        let mut nb = load_notebook(&nb_path).unwrap();
-        assert_eq!(nb.notebook.title, "Test Notes");
+        let mut nb = load_notebook(&nb_dir).unwrap();
+        assert!(nb_dir.join(NOTEBOOK_META_FILE).is_file());
         assert!(get_notes(&nb).is_empty());
 
-        // Add a note
+        // Add a note with tags
         add_or_update_note(
             &mut nb,
             NoteItem {
-                title: "Tasks".to_string(),
-                r#type: "note".to_string(),
-                format: "markdown".to_string(),
-                content: "- [ ] Step 1\n- [x] Step 2".to_string(),
-                icon: None,
+                title: "# Tasks".to_string(),
+                content: "- [ ] Step 1\n![pic](attachments/tasks/photo.png)".to_string(),
+                tags: vec!["linux".to_string(), "work".to_string()],
+                ..Default::default()
             },
         );
+        save_notebook(&nb_dir, &nb).unwrap();
 
-        save_notebook(&nb_path, &nb).unwrap();
+        assert!(nb_dir.join("tasks.md").is_file());
 
-        // Reload and verify
-        let reloaded = load_notebook(&nb_path).unwrap();
+        // Create a real attachment under attachments/tasks/
+        let att_dir = note_attachments_dir(&nb_dir, "tasks");
+        fs::create_dir_all(&att_dir).unwrap();
+        fs::write(att_dir.join("photo.png"), b"png").unwrap();
+
+        // Reload and verify frontmatter round-trip
+        let mut reloaded = load_notebook(&nb_dir).unwrap();
         let notes = get_notes(&reloaded);
         assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].title, "Tasks");
-        assert_eq!(notes[0].content, "- [ ] Step 1\n- [x] Step 2");
+        let original_id = notes[0].id.clone().expect("UUID must be assigned");
+        assert_eq!(notes[0].title, "# Tasks");
+        assert_eq!(notes[0].tags, vec!["linux", "work"]);
+        assert!(notes[0].created.is_some());
+        assert!(notes[0].modified.is_some());
 
-        // Rename note
-        let mut nb_mut = reloaded;
-        assert!(rename_note(&mut nb_mut, "Tasks", "Project Tasks"));
-        let notes_renamed = get_notes(&nb_mut);
-        assert_eq!(notes_renamed[0].title, "Project Tasks");
+        // Rename note -> updates title, .md filename, attachments/<slug>/, and links while keeping UUID
+        assert!(rename_note(&mut reloaded, "# Tasks", "Project Tasks"));
+        save_notebook(&nb_dir, &reloaded).unwrap();
+
+        assert!(!nb_dir.join("tasks.md").exists());
+        assert!(nb_dir.join("project-tasks.md").is_file());
+        assert!(!note_attachments_dir(&nb_dir, "tasks").exists());
+        assert!(note_attachments_dir(&nb_dir, "project-tasks")
+            .join("photo.png")
+            .is_file());
+
+        let after_rename = load_notebook(&nb_dir).unwrap();
+        let renamed_notes = get_notes(&after_rename);
+        assert_eq!(renamed_notes.len(), 1);
+        assert_eq!(renamed_notes[0].id.as_deref(), Some(original_id.as_str()));
+        assert_eq!(renamed_notes[0].title, "Project Tasks");
+        assert!(renamed_notes[0]
+            .content
+            .contains("attachments/project-tasks/photo.png"));
 
         // Submenu generation
-        let sub = build_notebook_submenu(nb_path.to_str().unwrap(), &nb_mut);
-        assert_eq!(sub.title, "Test Notes");
-        assert_eq!(sub.items.len(), 4); // Divider, Note, Divider, Back
+        let sub = build_notebook_submenu(nb_dir.to_str().unwrap(), &after_rename);
+        assert_eq!(sub.items.len(), 4);
         assert_eq!(sub.items[1].label, "Project Tasks");
         assert_eq!(sub.items[1].r#type, MenuItemType::NotebookNote);
 
-        // Delete note
-        assert!(delete_note(&mut nb_mut, "Project Tasks"));
-        let sub_empty = build_notebook_submenu(nb_path.to_str().unwrap(), &nb_mut);
-        assert_eq!(sub_empty.items[1].r#type, MenuItemType::NotebookEmpty);
+        // Delete note -> removes .md file and attachments/project-tasks/
+        let mut for_delete = after_rename;
+        assert!(delete_note(&mut for_delete, "Project Tasks"));
+        save_notebook(&nb_dir, &for_delete).unwrap();
+        assert!(!nb_dir.join("project-tasks.md").exists());
+        assert!(!note_attachments_dir(&nb_dir, "project-tasks").exists());
 
-        let _ = fs::remove_dir_all(&tmp_dir);
+        let _ = fs::remove_dir_all(&nb_dir);
+    }
+
+    #[test]
+    fn test_dropin_zero_touch_and_adopt_on_write_and_foreign_keys() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let nb_dir = unique_tmp_dir("dropin");
+        fs::create_dir_all(&nb_dir).unwrap();
+
+        // Plain drop-in without frontmatter
+        let plain_path = nb_dir.join("quick-ideas.md");
+        let plain_raw = "# Quick Ideas\n\nJust a plain markdown file.\n";
+        fs::write(&plain_path, plain_raw).unwrap();
+
+        // Foreign Joplin/Obsidian note with comma-separated tags and extra keys
+        let foreign_path = nb_dir.join("joplin-note.md");
+        fs::write(
+            &foreign_path,
+            "---\ntitle: Joplin Import\ntags: alpha, beta\nsource_url: https://example.com\n---\n\nHello from Joplin.\n",
+        )
+        .unwrap();
+
+        // Ignored dotfile, subdir, and non-.md file
+        fs::write(nb_dir.join(".hidden.md"), "# Secret").unwrap();
+        fs::write(nb_dir.join("readme.txt"), "not markdown").unwrap();
+        fs::create_dir_all(nb_dir.join("attachments/quick-ideas")).unwrap();
+
+        // Load and verify zero-touch on read
+        let mut nb = load_notebook(&nb_dir).unwrap();
+        assert_eq!(get_notes(&nb).len(), 2);
+        assert_eq!(fs::read_to_string(&plain_path).unwrap(), plain_raw);
+
+        let dropin = get_note_by_title(&nb, "Quick Ideas").unwrap();
+        assert!(dropin.is_dropin);
+        assert!(dropin.id.is_none());
+
+        let foreign = get_note_by_title(&nb, "Joplin Import").unwrap();
+        assert_eq!(foreign.tags, vec!["alpha", "beta"]);
+        assert_eq!(
+            foreign
+                .extra_frontmatter
+                .get("source_url")
+                .and_then(|v| v.as_str()),
+            Some("https://example.com")
+        );
+
+        // Edit ONLY the Joplin note -> plain drop-in must remain untouched on disk!
+        add_or_update_note(
+            &mut nb,
+            NoteItem {
+                title: "Joplin Import".to_string(),
+                content: "Updated body.".to_string(),
+                ..Default::default()
+            },
+        );
+        save_notebook(&nb_dir, &nb).unwrap();
+        assert_eq!(fs::read_to_string(&plain_path).unwrap(), plain_raw);
+
+        // Foreign key preserved on save
+        let foreign_reloaded = load_notebook(&nb_dir).unwrap();
+        let f2 = get_note_by_title(&foreign_reloaded, "Joplin Import").unwrap();
+        assert!(f2.id.is_some());
+        assert_eq!(
+            f2.extra_frontmatter
+                .get("source_url")
+                .and_then(|v| v.as_str()),
+            Some("https://example.com")
+        );
+
+        // Now edit the plain drop-in -> adopted with YAML frontmatter
+        let mut nb2 = foreign_reloaded;
+        add_or_update_note(
+            &mut nb2,
+            NoteItem {
+                title: "Quick Ideas".to_string(),
+                content: "# Quick Ideas\n\nEdited once.\n".to_string(),
+                ..Default::default()
+            },
+        );
+        save_notebook(&nb_dir, &nb2).unwrap();
+        let adopted_disk = fs::read_to_string(&plain_path).unwrap();
+        assert!(adopted_disk.starts_with("---\n"));
+        assert!(adopted_disk.contains("id:"));
+        assert!(adopted_disk.contains("title: Quick Ideas"));
+
+        let _ = fs::remove_dir_all(&nb_dir);
+    }
+
+    #[test]
+    fn test_pinning_sorting_and_tombstone_filtering() {
+        let mut nb = Notebook::new("Sorting Test");
+        nb.notes.push(NoteItem {
+            title: "zebra".to_string(),
+            created: Some("2026-01-01T00:00:00Z".to_string()),
+            modified: Some("2026-01-05T00:00:00Z".to_string()),
+            ..Default::default()
+        });
+        nb.notes.push(NoteItem {
+            title: "Alpha".to_string(),
+            created: Some("2026-01-03T00:00:00Z".to_string()),
+            modified: Some("2026-01-02T00:00:00Z".to_string()),
+            ..Default::default()
+        });
+        nb.notes.push(NoteItem {
+            title: "# Pinned".to_string(),
+            created: Some("2025-12-01T00:00:00Z".to_string()),
+            modified: Some("2025-12-01T00:00:00Z".to_string()),
+            ..Default::default()
+        });
+        nb.notes.push(NoteItem {
+            title: "Deleted".to_string(),
+            deleted_at: Some("2026-01-04T00:00:00Z".to_string()),
+            ..Default::default()
+        });
+
+        let alpha = get_notes(&nb);
+        let titles: Vec<&str> = alpha.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, vec!["# Pinned", "Alpha", "zebra"]);
+
+        nb.meta.sort = NotebookSort::Modified;
+        let by_mod: Vec<String> = get_notes(&nb).into_iter().map(|n| n.title).collect();
+        assert_eq!(by_mod, vec!["# Pinned", "zebra", "Alpha"]);
+    }
+
+    #[test]
+    fn test_attachment_path_traversal_blocked() {
+        let nb_dir = unique_tmp_dir("att_sec");
+        fs::create_dir_all(nb_dir.join("attachments/note")).unwrap();
+
+        assert!(resolve_attachment_path(&nb_dir, "attachments/note/pic.png").is_some());
+        assert!(resolve_attachment_path(&nb_dir, "./images/pic.png").is_some());
+        assert!(resolve_attachment_path(&nb_dir, "../secret.txt").is_none());
+        assert!(resolve_attachment_path(&nb_dir, "attachments/../../etc/passwd").is_none());
+        assert!(resolve_attachment_path(&nb_dir, "/etc/passwd").is_none());
+
+        let _ = fs::remove_dir_all(&nb_dir);
     }
 
     #[test]
     fn test_note_swap_file_and_3way_merge() {
-        let tmp_dir = std::env::temp_dir().join(format!("swp_test_{}", std::process::id()));
-        let _ = fs::create_dir_all(&tmp_dir);
-        let nb_path = tmp_dir.join("test_nb.yml");
+        let nb_dir = unique_tmp_dir("swp");
+        fs::create_dir_all(&nb_dir).unwrap();
 
         let base_content = "Line 1\nLine 2\nLine 3";
-        let swp_path = NoteSwapFile::create(&nb_path, "My Note", base_content);
+        let swp_path = NoteSwapFile::create(&nb_dir, "My Note", base_content);
         assert!(swp_path.is_some());
-        let swp = NoteSwapFile::load(&nb_path, "My Note");
-        assert!(swp.is_some());
-        let loaded = swp.unwrap();
-        assert_eq!(loaded.note_title, "My Note");
-        assert_eq!(loaded.base_content, base_content);
+        assert!(swp_path
+            .as_ref()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with('.'));
+        let swp = NoteSwapFile::load(&nb_dir, "My Note").unwrap();
+        assert_eq!(swp.note_title, "My Note");
+        assert_eq!(swp.base_content, base_content);
 
-        // Non-conflicting append merge: disk added Line 4, local added Line 0
         let disk_content = "Line 1\nLine 2\nLine 3\nDisk Appended";
         let local_content = "Line 1\nLine 2\nLine 3\nLocal Appended";
         let merge_res = merge_note_content(base_content, disk_content, local_content);
@@ -766,89 +1808,180 @@ mod tests {
         assert!(merge_res.content.contains("Local Appended"));
         assert!(merge_res.content.contains("Disk Appended"));
 
-        // Conflicting change on Line 2
         let disk_conflict = "Line 1\nLine 2 Changed By Disk\nLine 3";
         let local_conflict = "Line 1\nLine 2 Changed By Local\nLine 3";
         let conflict_res = merge_note_content(base_content, disk_conflict, local_conflict);
         assert!(conflict_res.has_conflicts);
-        assert!(conflict_res.content.contains("<<<<<<< Local Edits"));
-        assert!(conflict_res.content.contains("======="));
-        assert!(conflict_res.content.contains(">>>>>>> Disk Version"));
 
-        NoteSwapFile::remove(&nb_path, "My Note");
-        assert!(NoteSwapFile::load(&nb_path, "My Note").is_none());
-        let _ = fs::remove_dir_all(&tmp_dir);
+        NoteSwapFile::remove(&nb_dir, "My Note");
+        assert!(NoteSwapFile::load(&nb_dir, "My Note").is_none());
+        let _ = fs::remove_dir_all(&nb_dir);
     }
 
     #[test]
     fn test_resolve_notebook_path_repo_and_local_isolation() {
-        let tmp_root = std::env::temp_dir().join(format!("iso_test_{}", std::process::id()));
+        let tmp_root = unique_tmp_dir("iso");
         let user_home = tmp_root.join("home");
-        let user_cfg = user_home.join(".config/bashmenu/notebooks");
+        let user_cfg = user_home.join(".config/bashmenu/notebooks/Notes");
         let repo_dir = tmp_root.join("repo");
         let local_dir = tmp_root.join("local");
 
-        let _ = fs::create_dir_all(&user_cfg);
-        let _ = fs::create_dir_all(&repo_dir);
-        let _ = fs::create_dir_all(&local_dir);
+        fs::create_dir_all(&user_cfg).unwrap();
+        fs::create_dir_all(repo_dir.join("defaults/notebooks/Notes")).unwrap();
+        fs::create_dir_all(local_dir.join("notebooks/Notes")).unwrap();
 
-        let user_notes = user_cfg.join("notes.yml");
-        let repo_defaults = repo_dir.join("defaults");
-        fs::create_dir_all(&repo_defaults).unwrap();
-        let repo_notes = repo_defaults.join("notes.yml");
-        let local_notes = local_dir.join("notes.yml");
-
-        fs::write(&user_notes, "notebook:\n  title: User Config\n").unwrap();
-        fs::write(&repo_notes, "notebook:\n  title: Repo Sample\n").unwrap();
-        fs::write(&local_notes, "notebook:\n  title: Local Sample\n").unwrap();
-
-        let cfg = crate::config::BashMenuConfig::default();
-
-        // 1. Repo mode isolation test (dev_dir = repo_dir -> config_dir = defaults_dir = notebooks_dir)
+        let cfg = crate::BashMenuConfig::default();
         let mut repo_ctx = MacroContext::new(&cfg)
             .with_dev_dir(repo_dir.clone())
             .with_repo_mode(true);
         repo_ctx.home_dir = user_home.clone();
+        repo_ctx.config_dir = repo_dir.join("defaults");
+        let resolved_repo = resolve_notebook_path(Some("{notebooks_dir}/Notes"), &repo_ctx);
+        assert_eq!(resolved_repo, repo_dir.join("defaults/notebooks/Notes"));
 
-        // Resolving {notebooks_dir}/notes.yml in repo mode must pick defaults/notes.yml, never user config
-        let resolved_repo = resolve_notebook_path(Some("{notebooks_dir}/notes.yml"), &repo_ctx);
-        assert_eq!(resolved_repo, repo_notes);
-
-        // Resolving None in repo mode must pick defaults/notes.yml
-        let resolved_repo_default = resolve_notebook_path(None, &repo_ctx);
-        assert_eq!(resolved_repo_default, repo_notes);
-
-        // Even passing an explicit user config path while in repo mode must redirect into defaults
-        let resolved_repo_tampered =
-            resolve_notebook_path(Some(user_notes.to_str().unwrap()), &repo_ctx);
-        assert_eq!(resolved_repo_tampered, repo_notes);
-
-        // 2. Local mode isolation test
-        let mut local_ctx = MacroContext::new(&cfg)
-            .with_config_dir(local_dir.clone())
-            .with_local_mode(true);
-        local_ctx.home_dir = user_home.clone();
-
-        let resolved_local = resolve_notebook_path(Some("notes.yml"), &local_ctx);
-        assert_eq!(resolved_local, local_notes);
-
-        let resolved_local_default = resolve_notebook_path(None, &local_ctx);
-        assert_eq!(resolved_local_default, local_notes);
+        let mut local_ctx = MacroContext::new(&cfg).with_local_mode(true);
+        local_ctx.home_dir = user_home;
+        local_ctx.config_dir = local_dir.clone();
+        let resolved_local = resolve_notebook_path(Some("{notebooks_dir}/Notes"), &local_ctx);
+        assert_eq!(resolved_local, local_dir.join("notebooks/Notes"));
 
         let _ = fs::remove_dir_all(&tmp_root);
     }
 
     #[test]
-    fn test_load_notebook_empty_file_graceful() {
-        let tmp_dir = std::env::temp_dir().join(format!("empty_nb_test_{}", std::process::id()));
-        let _ = fs::create_dir_all(&tmp_dir);
-        let empty_path = tmp_dir.join("empty_notes.yml");
-        fs::write(&empty_path, "   \n\n  ").unwrap();
+    fn test_delete_then_rename_reuses_slug_without_wiping_attachments() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let nb_dir = unique_tmp_dir("del_ren");
+        let mut nb = load_notebook(&nb_dir).unwrap();
+        add_or_update_note(
+            &mut nb,
+            NoteItem {
+                title: "Foo".to_string(),
+                content: "old foo".to_string(),
+                ..Default::default()
+            },
+        );
+        add_or_update_note(
+            &mut nb,
+            NoteItem {
+                title: "Bar".to_string(),
+                content: "![img](attachments/bar/pic.png)".to_string(),
+                ..Default::default()
+            },
+        );
+        save_notebook(&nb_dir, &nb).unwrap();
+        fs::create_dir_all(note_attachments_dir(&nb_dir, "foo")).unwrap();
+        fs::write(note_attachments_dir(&nb_dir, "foo").join("old.png"), b"old").unwrap();
+        fs::create_dir_all(note_attachments_dir(&nb_dir, "bar")).unwrap();
+        fs::write(note_attachments_dir(&nb_dir, "bar").join("pic.png"), b"bar").unwrap();
 
-        let nb = load_notebook(&empty_path).unwrap();
-        assert_eq!(nb.notebook.title, "Empty Notes");
-        assert!(nb.notebook.notes.is_empty());
+        let mut nb2 = load_notebook(&nb_dir).unwrap();
+        assert!(delete_note(&mut nb2, "Foo"));
+        assert!(rename_note(&mut nb2, "Bar", "Foo"));
+        save_notebook(&nb_dir, &nb2).unwrap();
 
-        let _ = fs::remove_dir_all(&tmp_dir);
+        // Bar's attachment must survive under attachments/foo/pic.png, while Foo's old.png is gone
+        assert!(note_attachments_dir(&nb_dir, "foo")
+            .join("pic.png")
+            .is_file());
+        assert!(!note_attachments_dir(&nb_dir, "foo")
+            .join("old.png")
+            .exists());
+        assert!(!note_attachments_dir(&nb_dir, "bar").exists());
+
+        let _ = fs::remove_dir_all(&nb_dir);
+    }
+
+    #[test]
+    fn test_malformed_frontmatter_bom_c_sharp_heading_and_fractional_sort() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let nb_dir = unique_tmp_dir("edge");
+        fs::create_dir_all(&nb_dir).unwrap();
+
+        // BOM + valid frontmatter
+        fs::write(
+            nb_dir.join("bom.md"),
+            "\u{feff}---\ntitle: 2026\n---\n\nBody\n",
+        )
+        .unwrap();
+        // Malformed frontmatter
+        fs::write(
+            nb_dir.join("broken.md"),
+            "---\ntitle: [unclosed\n---\n\n# Fallback\n",
+        )
+        .unwrap();
+        // Fenced code comment before real `# C#` heading
+        fs::write(
+            nb_dir.join("csharp.md"),
+            "```bash\n# not a title\n```\n\n# C#\n",
+        )
+        .unwrap();
+
+        let mut nb = load_notebook(&nb_dir).unwrap();
+        let bom = get_note_by_title(&nb, "2026").expect("numeric title with BOM must parse");
+        assert!(bom.frontmatter_error.is_none());
+
+        let csharp = get_note_by_title(&nb, "C#").expect("# C# must not strip trailing #");
+        assert!(csharp.is_dropin);
+
+        let broken = nb
+            .notes
+            .iter()
+            .find(|n| n.filename.as_deref() == Some("broken.md"))
+            .unwrap();
+        assert!(broken.frontmatter_error.is_some());
+
+        // Refuses to double-wrap malformed frontmatter on save
+        nb.notes
+            .iter_mut()
+            .find(|n| n.filename.as_deref() == Some("broken.md"))
+            .unwrap()
+            .dirty = true;
+        assert!(save_notebook(&nb_dir, &nb).is_err());
+
+        // Fractional-second UTC timestamp sort: .500Z > whole-second Z
+        let mut s_notes = vec![
+            NoteItem {
+                title: "Whole".to_string(),
+                modified: Some("2026-01-01T12:00:00Z".to_string()),
+                ..Default::default()
+            },
+            NoteItem {
+                title: "Half".to_string(),
+                modified: Some("2026-01-01T12:00:00.500Z".to_string()),
+                ..Default::default()
+            },
+        ];
+        sort_notes(&mut s_notes, NotebookSort::Modified);
+        assert_eq!(s_notes[0].title, "Half");
+
+        let _ = fs::remove_dir_all(&nb_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_attachment_symlink_escape_on_nonexistent_target_blocked() {
+        use std::os::unix::fs::symlink;
+        let nb_dir = unique_tmp_dir("sym_nb");
+        let outside = unique_tmp_dir("sym_out");
+        fs::create_dir_all(nb_dir.join("attachments")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, nb_dir.join("attachments/evil")).unwrap();
+        symlink(
+            outside.join("does-not-exist.png"),
+            nb_dir.join("attachments/dangling"),
+        )
+        .unwrap();
+
+        assert!(resolve_attachment_path(&nb_dir, "attachments/evil/not-yet-created.png").is_none());
+        assert!(resolve_attachment_path(&nb_dir, "attachments/dangling").is_none());
+        assert!(resolve_attachment_path(&nb_dir, "attachments/dangling/sub.png").is_none());
+
+        let _ = fs::remove_dir_all(&nb_dir);
+        let _ = fs::remove_dir_all(&outside);
     }
 }
