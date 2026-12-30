@@ -215,23 +215,43 @@ sync sits cleanly on top as a separate, optional layer.
 - **Per-notebook `.notebook.yml`:** Store notebook-level metadata inside each
   folder, including the display title, default sort order, and future
   per-notebook sync settings.
-- **Sidecar `attachments/` folder:** Keep images and attached files in an
-  `attachments/` folder next to the notes, referenced with standard Markdown
-  links such as `![alt](attachments/photo.png)`. Preview attachments with
-  BashMenu's pixel/ANSI renderer or open them with `xdg-open`—never embed
-  base64 data directly inside note text.
+- **Per-note attachments (`attachments/<note-slug>/`):** Store
+  BashMenu-created images and attached files in per-note subfolders (such as
+  `attachments/<note-slug>/photo.png`) so ownership is obvious, filenames never
+  collide across notes, and deleting a note cleans up its attachment folder.
+  Preview attachments with BashMenu's pixel/ANSI renderer or open them with
+  `xdg-open`—never embed base64 data inside note text. Drop-in notes that bring
+  their own relative paths (for example, `images/pic.png` or `./pic.png`) work
+  out of the box without moving files; relative links resolve inside the
+  notebook folder with path-traversal protection.
 - **Standard YAML frontmatter (`---`) per note:** Store note metadata at the
   top of each `.md` file:
-  - `id`: Stable universally unique identifier (UUID) that stays attached even
-    if a note is renamed or moved.
-  - `title`: Human-readable display title (preserving leading-`#` pinning while
-    keeping sanitized, cross-platform filenames on disk).
+  - `id`: Stable universally unique identifier (UUID) that stays constant even
+    when a note is renamed or moved.
+  - `title`: Human-readable display title and source of truth (preserving
+    leading-`#` pinning).
   - `created`: Immutable UTC ISO-8601 creation timestamp.
   - `modified`: UTC ISO-8601 timestamp updated only when note content or
     metadata changes.
+  - `tags`: Optional YAML list of tag strings (omitted when empty; reads also
+    tolerate comma-separated tags from foreign tools).
   - `icon`: Optional leading icon or glyph.
   - `deleted_at`: Soft-delete marker (tombstone) timestamp so deletions sync
     safely across multiple machines instead of silently reappearing.
+- **Filename and rename rule:** Note filenames on disk are clean lowercase
+  dash-slugs of the title (for example, `"# Testing Checklist"` becomes
+  `testing-checklist.md`). Renaming a note inside BashMenu updates `title:` in
+  frontmatter and renames both the `.md` file and its `attachments/<slug>/`
+  subfolder (plus matching relative links) while keeping its `id` UUID intact.
+- **Drop-in `.md` handling (zero-touch on read, adopt-on-write):** Plain `.md`
+  files dropped into a notebook folder are read without touching disk: `title`
+  falls back to the first `# Heading` or the filename without `.md`, and
+  timestamps fall back read-only to OS file timestamps. On first edit and save
+  in BashMenu, BashMenu prepends YAML frontmatter (`id` UUID, `created` seeded
+  from the original OS timestamp, and `modified` set to current UTC). Unknown
+  or foreign frontmatter keys from Joplin, Obsidian, or other tools are
+  preserved untouched when saving. Dotfiles, subdirectories, and non-`.md`
+  files are quietly ignored.
 
 ### 2. Joplin Compatibility Target & Markdown Ecosystem Parity
 
@@ -246,19 +266,26 @@ sync sits cleanly on top as a separate, optional layer.
     who already run Joplin locally.
 - **Broader Markdown ecosystem alignment:** The folder-of-Markdown layout also
   matches **Nextcloud Notes**, **OpenCloud Notes**, and **Obsidian** out of the
-  box. Plain `.md` files without YAML frontmatter fall back gracefully to using
-  the filename as the note title.
+  box. Plain `.md` files without YAML frontmatter fall back gracefully to the
+  first `# Heading` or the filename without `.md`.
 
-### 3. Lossless Migration Path (`notes.yml` → Folder + `.md`)
+### 3. Hard Cutover Migration Path (`0.x.x` → `1.0.0`)
 
-- **Dual-read loader:** Update `bashmenu-core` (`notebook.rs`) and plugins
-  (`notes-digest`) to read both legacy single-file `*.yml` notebooks and new
-  folder-based `.md` notebooks seamlessly with zero breaking changes.
-- **Safe migrator (CLI + in-app prompt):** Convert legacy `*.yml` notebooks
-  into `<Notebook>/*.md` plus `.notebook.yml`, generating stable UUIDs and UTC
-  timestamps while preserving each original file as `*.yml.bak`.
-- **Default cutover:** Once the migration path is thoroughly validated, create
-  all new notebooks in the folder-based `.md` format by default.
+- **Single live format (no dual-read):** Live BashMenu (`load_notebook` /
+  `save_notebook`, `notes-digest`, and `ymlcheck`) stops reading legacy `*.yml`
+  notebooks directly and works exclusively with folder-based `.md` notebooks.
+- **Hard migration gate:** Encountering a legacy `*.yml` notebook triggers a
+  migration gate—both as an updater hook during `install.sh` and `bm --update`
+  (`bm --migrate-notebooks`) and as an in-app `[Migrate Now]` / `[Cancel]`
+  modal.
+- **Atomic, self-verified conversion:** The migrator converts legacy `*.yml`
+  notebooks into `notebooks/<Notebook>/*.md` plus `.notebook.yml` (for
+  example, `notes.yml` → `notebooks/Notes/*.md`), generates stable UUIDs and
+  UTC timestamps, verifies the written output, preserves each original file as
+  `*.yml.bak`, and updates `bashmenu.mnu` references.
+- **SemVer removal policy:** The legacy YAML migrator remains available
+  throughout all `0.x.x` releases and is **completely removed at `1.0.0`
+  (`1.xx.xx`)**.
 
 ### 4. Decoupled Cloud Sync & Future Clients (Follow-On Layer)
 
