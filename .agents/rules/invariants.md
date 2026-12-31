@@ -111,11 +111,14 @@
   - Keep `ThemeActivity::supported_tokens()`, `activity_override_tokens()`,
     `ymlcheck` `VALID_BASE_COLOR_TOKENS`, and `themeedit` sidebar/picker/flash
     spans/hit-testing in 100% sync (`8:Syntax` via `SYNTAX_PREVIEW_ROWS`).
-  - `Ctrl+S` saves if named, `Ctrl+A` Save As, `F5` derive from wallpaper
-    (clears sub-table overrides, confirms), `Ctrl+P` glyph search (works in
-    input modals), `ColorPickerModal` `[F2]` Apply to Base & `[F3]` Derive From
-    Image. Failed title rename clears `is_editing_name`; `F2`/globals stay
-    active; `Tab` cycles preview tabs.
+  - `Ctrl+S` saves if named, `Ctrl+A` Save As, `F5` derive from background
+    (image/gradient/Main Menu fallback; clears sub-table overrides, confirms),
+    `Ctrl+P` glyph search (works in input modals), `ColorPickerModal` `[F2]`
+    Apply to Base & `[F3]` Derive From Background. Always resolve active
+    backgrounds via `WallpaperConfig::effective_type()` (and
+    `active_gradient_config()`), never raw `background_type`/`fallback_image`.
+    Failed title rename clears `is_editing_name`; `F2`/globals stay active;
+    `Tab` cycles preview tabs.
 - **`menuedit` & `bashedit`:**
   - `menuedit`: `a`/`Insert` add, `d`/`D` duplicate below (`" (Copy)"`),
     `Delete` confirm, `t`/`Ctrl+T` mutate type & prune obsolete fields, `<F4>`
@@ -173,11 +176,12 @@
   `<u>`, `<s>`/`<del>`/`<strike>`) and raw BBCode via
   `render_styled_static_text` using tag-stripped visible-width measurement;
   each `<p>` inside a `<td>` creates a separate child `SectionDef`.
-  `big_font.rs` ships 8 built-in styles (`system`, `mini`, `thin`, `led`,
-  `led-bold`, `block`, `compact`, `tall`) plus `BigFontStyle::Unicode` (all 25
-  parsed; 17-style `BigFontStyle::CLOCK_CYCLE` for `{clock}`/`themeedit` —
-  always derive cross-crate picker lists from `CLOCK_CYCLE`, never hardcoded
-  string copies); 3 rows (`mini`/`thin`) is the shortest legible floor.
+  `big_font.rs` ships 9 built-in styles (`system`, `mini`, `thin`, `retro`,
+  `led`, `led-bold`, `block`, `compact`, `tall`) plus `BigFontStyle::Unicode`
+  (all 27 parsed, including Legacy Computing `outlined`/`segmented`; 20-style
+  `BigFontStyle::CLOCK_CYCLE` for `{clock}`/`themeedit` — always derive
+  cross-crate picker lists from `CLOCK_CYCLE`, never hardcoded string copies);
+  `retro` degrades to `thin` on bare TTYs; 3 rows is the shortest legible floor.
   `parse_section_border_str` and `padding` accept space, comma, and semicolon
   delimiters for multi-edge and style+edge combinations (e.g.,
   `double, top, bottom`). For multi-row auto-sized grids with fused
@@ -194,10 +198,11 @@
   viewport position across Edit→Save→View; `TextInput`
   cursor matches fg; Unicode-safe editing + clipboard; toasts bottom-right
   (`▌`, dismiss on timeout/click, never run empty commands).
-  When adding or editing modal footer hints, verify all tokens fit inside
-  `window_w - 2*pad - 2` across the footer's row budget (keeping Rust width
-  constants in lockstep with `defaults/layouts/modal-*.html`) and guard with a
-  render test so trailing hints (`Esc:Cancel`) are never silently dropped.
+  When adding or editing modal footer hints or checkbox rows, verify all tokens
+  fit inside `window_w - 2*pad - 2`, keep `ModalEvalFlags` predicates identical
+  to render/hit-test predicates, and assert full rendered labels (including
+  trailing `[F2]`/`[F3]`/`Esc:Cancel` keycaps) in render tests so 1-col right-
+  edge clips never slip through.
 - **Scroll Clamping:** Clamp `ScrollDown` to `max_scroll` (and `ScrollUp` via
   `saturating_sub`) in input handlers—never accumulate unclamped scroll offsets
   that only clamp during `render()`. Coalesce queued mouse-scroll bursts via
@@ -222,7 +227,7 @@
     tags never leak. Inside Markdown table cells, `<br>`/`<br/>`/`<br />` and
     `HardBreak` must emit explicit `\n` multi-line breaks (sizing `nat_w` from
     the widest logical line and trimming ASCII spaces around breaks while
-    preserving `\u{00A0}`). Support all 25 `UnicodeFont` styles in both IMH and
+    preserving `\u{00A0}`). Support all 27 `UnicodeFont` styles in both IMH and
     `bmpager` (BBCode + HTML `<font face="...">`/`font="..."`), keep `#anchor`
     slugs derived from raw unstyled heading text, and rebuild `bmpager` Markdown
     lines if `/dev/fb0` TTF init flips `unicode_fonts_enabled()`.
