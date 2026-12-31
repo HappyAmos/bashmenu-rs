@@ -300,7 +300,7 @@ and form elements:
   `[font=<name>]` formatting across `<br/>` breaks inside a cell. All **27
   Unicode font styles** (`[font=<name>]` / `[ufont=<name>]` and
   `<font face="<name>">` / `font="<name>"`) are supported; see
-  [macros.md — Unicode Font Styles](macros.md#unicode-fonts).
+  [fonts.md — Unicode Font Styles](fonts.md#unicode-fonts).
 - Full-screen experimental dashboards in `defaults/imh/` (synced to `{imh}` /
   `~/.config/bashmenu/imh/` via `--update-imh`): `dashboard_classic.html`
   (single-page command center), `dashboard_tabs.html` (4-tab console), and

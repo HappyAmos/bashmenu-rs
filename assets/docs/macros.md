@@ -304,91 +304,25 @@ prompts, and static HTML layout cells using nested BBCode-style tags.
 | `[reverse]...[/reverse]` / `[reversed]` / `[invert]` | Swaps foreground and background colors. |
 | `[color=<c>]...[/color]` / `[fg=<c>]...[/fg]` / `[<c>]...[/<c>]` | Sets foreground color `<c>`. |
 | `[bg=<c>]...[/bg]` / `[on <c>]...[/on]` | Sets background color `<c>`. |
-| `[font=<name>]...[/font]` / `[ufont=<name>]...[/ufont]` | Applies a single-codepoint Unicode font style (27 styles; see below). |
+| `[font=<name>]...[/font]` / `[ufont=<name>]...[/ufont]` | Applies a single-codepoint Unicode font style (27 styles; see [fonts.md](fonts.md#unicode-fonts)). |
 | `[spinner]` / `[spinner=<style>]` / `[spinner style="<style>"]` / `[spinner=<style>]Label[/spinner]` | Renders an animated monochrome spinner frame (default `braille`; see note below). |
 | `[/]` | Resets all active styles, colors, and Unicode font. |
 
 <a id="unicode-fonts"></a>
 ### Unicode Font Styles (`[font=<name>]` / `<font face="<name>">`)
 
-BashMenu supports **27 single-codepoint Unicode font styles** (no combining
-marks) in BBCode (`[font=<name>]...[/font]` or `[ufont=<name>]...[/ufont]`,
-closing with `[/font]`, `[/ufont]`, or `[/]`) and in HTML layouts/plugins via
+BashMenu supports **27 single-codepoint Unicode font styles** in BBCode
+(`[font=<name>]...[/font]` / `[ufont=<name>]...[/ufont]`, closing with
+`[/font]`, `[/ufont]`, or `[/]`) and in HTML layouts/plugins via
 `<font face="<name>">...</font>` (also accepts `name=` or `font=`) or
-`font="<name>"` / `unicode-font="<name>"` attributes. Names are
-case-insensitive and normalize `_` to `-`:
+`font="<name>"` / `unicode-font="<name>"` attributes.
 
-**Legacy Computing font coverage:** BashMenu bundles the SIL OFL 1.1 fonts
-**`BabelStonePseudographica`** and **`FairfaxHD`** under `defaults/fonts/` to
-cover Unicode 13.0–17.0 `Symbols for Legacy Computing` (`U+1FB00–U+1FBFF`) and
-`Symbols for Legacy Computing Supplement` (`U+1CC00–U+1CEBF`), including:
+The full canonical name and alias table, Legacy Computing block coverage,
+width/direction handling, bare-TTY auto-fallback, and bundled `fontconfig` setup
+now live in the dedicated Fonts Reference:
 
-- **Outlined / Hollow Latin (`outlined`):** `A–Z` / `a–z` (`U+1CCD6–U+1CCEF`)
-  and `0–9` (`U+1CCF0–U+1CCF9`).
-- **7-Segment / LCD Digits (`segmented`):** `0–9` (`U+1FBF0–U+1FBF9`).
-- **Large Type Pieces (`retro` 3-row big font):** `U+1CE1A–U+1CE50` (used by
-  `{clock}`, `<object type="clock" />`, and `<object type="banner" />`; see
-  [widgets.md](widgets.md#big-font-engine)).
-
-| Group | Canonical Name | Aliases |
-| :--- | :--- | :--- |
-| Math Alphanumeric (13) | `serif-bold` | `serifbold`, `math-bold` |
-| | `serif-italic` | `serifitalic`, `math-italic` |
-| | `serif-bold-italic` | `serifbolditalic`, `bold-italic`, `bolditalic` |
-| | `sans` | `sans-serif`, `sansserif` |
-| | `sans-bold` | `sansbold` |
-| | `sans-italic` | `sansitalic` |
-| | `sans-bold-italic` | `sansbolditalic` |
-| | `script` | `cursive`, `calligraphy` |
-| | `script-bold` | `scriptbold`, `cursive-bold`, `cursivebold` |
-| | `fraktur` | `gothic`, `blackletter` |
-| | `fraktur-bold` | `frakturbold`, `gothic-bold`, `gothicbold` |
-| | `double` | `double-struck`, `doublestruck`, `blackboard`, `outline` |
-| | `mono` | `monospace`, `typewriter` |
-| Stylized & Fun (12) | `wide` | `fullwidth`, `full-width`, `vaporwave` |
-| | `smallcaps` | `small-caps`, `sc` |
-| | `sup` | `super`, `superscript` |
-| | `sub` | `subscript` |
-| | `circled` | `bubble` |
-| | `bubble-dark` | `circled-dark`, `circleddark`, `bubbledark`, `neg-circled` |
-| | `squared` | `box` |
-| | `squared-dark` | `squareddark`, `box-dark`, `boxdark`, `neg-squared` |
-| | `paren` | `parenthesized` |
-| | `flip` | `upside-down`, `upsidedown`, `inverted` |
-| | `braille` | — |
-| | `runic` | `runes`, `futhark`, `elder-futhark` |
-| Legacy Computing (2) | `outlined` | `hollow`, `retro-outline`, `retro-outlined` |
-| | `segmented` | `lcd`, `seven-seg`, `sevenseg`, `7seg` *(note: in `<object type="clock\|banner" font="7seg">`, `7seg` maps to 4-row `led`)* |
-
-- **Width & direction:** `wide` characters measure as double terminal columns
-  and `flip` reverses character and nested span order; `visible_text_len()` and
-  `truncate_to_width()` account for both.
-- **Mismatched closes:** `[/font]` / `[/ufont]` pops only the nearest font
-  layer without discarding inner style tags such as `[b]`.
-- **Bare-TTY auto-fallback:** On bare Linux virtual consoles (`TERM=linux`)
-  without `/dev/fb0` TTF rendering active, tags strip cleanly to plain ASCII.
-  Full Unicode renders in GUI terminals and `/dev/fb0` mode.
-- **Subscript coverage:** Unicode defines no single-codepoint subscript glyphs
-  for `b`, `c`, `d`, `f`, `g`, `q`, `w`, `y`, or `z`; `sub` leaves those
-  letters as plain ASCII.
-- **`/dev/fb0` wide/fullwidth fallback:** In framebuffer mode, fullwidth ASCII
-  characters (`U+FF01..=U+FF5E`) fall back to horizontally centered ASCII
-  glyphs in both TrueType and 8×16 bitmap modes, and ideographic space
-  (`U+3000`) renders blank (underlined when underlined).
-- **Bundled `fontconfig` fallbacks:** On Linux/BSD, `install.sh` (and
-  `bm --update`) symlinks
-  `${XDG_DATA_HOME:-$HOME/.local/share}/fonts/bashmenu` ->
-  `~/.config/bashmenu/fonts` and runs `fc-cache -f` (`.deb` packages symlink
-  `/usr/share/fonts/truetype/bashmenu` -> `/usr/share/bashmenu/defaults/fonts`
-  with `fc-cache -f` in `postinst`/`postrm`). GUI terminals automatically gain
-  bundled `JuliaMono`, `JetBrainsMonoNerdFontMono`, `BabelStonePseudographica`,
-  and `FairfaxHD` fallbacks (covering all 27 Unicode font styles plus Unicode
-  13.0–17.0 Legacy Computing blocks `U+1FB00–U+1FBFF` and `U+1CC00–U+1CEBF`,
-  including Large Type Pieces `U+1CE1A–U+1CE50`)
-  without manual font edits; `/dev/fb0` uses `bm-kitty --font` > explicit
-  `settings.framebuffer_font` > `BASHMENU_FB_FONT` > auto-discovered Nerd Font
-  with up to 4 Unicode/Math/Legacy fallbacks (`JuliaMono-Regular`,
-  `BabelStonePseudographica`, `FairfaxHD`, plus system fallbacks).
+- [fonts.md — Single-Row Unicode Font Styles (27 Styles)](fonts.md#unicode-fonts)
+- [fonts.md — Bundled TrueType Fonts & `fontconfig` Fallbacks](fonts.md#bundled-fonts)
 
 ### Supported Color Values (`<c>`)
 
@@ -430,6 +364,7 @@ cover Unicode 13.0–17.0 `Symbols for Legacy Computing` (`U+1FB00–U+1FBFF`) a
 ## Related Documentation
 
 - [index.md — Documentation Index](index.md)
+- [fonts.md — Big Fonts, Unicode Styles & Bundled Fonts](fonts.md)
 - [schema.md — Configuration & Menu Schemas](schema.md)
 - [imh.md — Interactive Markdown/HTML (`[IMH]`)](imh.md)
 - [plugins-and-scripts.md — Scripts, Templates & Plugins](plugins-and-scripts.md)

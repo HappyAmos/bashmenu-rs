@@ -130,10 +130,9 @@ searches `$XDG_CONFIG_HOME/bashmenu/fonts/`, `~/.config/bashmenu/fonts/`,
 `./defaults/fonts/` (which bundles SIL OFL 1.1 `JetBrainsMonoNerdFontMono/`,
 `JuliaMono/`, `BabelStonePseudographica/`, and `FairfaxHD/` with `OFL.txt`,
 covering Unicode 13.0–17.0 Legacy Computing blocks `U+1FB00–U+1FBFF` and
-`U+1CC00–U+1CEBF`) in addition to standard user/system font directories. Also
-selectable in `defaults/bashmenu.mnu` under Options & Settings
-(`Linux Framebuffer Nerd Font [{settings.framebuffer_font}]`) and validated by
-`ymlcheck`.
+`U+1CC00–U+1CEBF`) in addition to standard user/system font directories. Also selectable in `defaults/bashmenu.mnu` under Options & Settings
+(`Linux Framebuffer Nerd Font [{settings.framebuffer_font}]`), documented in
+[fonts.md](fonts.md#bundled-fonts), and validated by `ymlcheck`.
 
 Animation aliases accepted in `bashmenu.yml`:
 
@@ -335,9 +334,9 @@ defaults:
 | `format` | string | `"24h"` | Time format (`"12h"` or `"24h"`). |
 | `seconds` | bool | `true` | Show `:SS` seconds. |
 | `blink` | bool | `true` | Blink `:` separators on odd seconds. |
-| `font` | string | `"led"` | Any of the 9 big fonts (`system`, `mini`, `thin`, `retro`, `led`, `led-bold`, `block`, `compact`, `tall`) or 27 single-row Unicode font names/aliases (`retro` degrades to `thin` and Unicode styles to plain text on bare TTY without TTF; `7seg` maps to 4-row `led`). |
+| `font` | string | `"led"` | Any of the 9 big fonts (`system`, `mini`, `thin`, `retro`, `led`, `led-bold`, `block`, `compact`, `tall`) or 27 single-row Unicode font names/aliases (see [fonts.md](fonts.md#big-fonts); `retro` degrades to `thin` and Unicode styles to plain text on bare TTY without TTF; `7seg` maps to 4-row `led`). |
 | `date` | bool | `false` | Show date line below clock digits. |
-| `date-font` | string | `"plain"` | Independent single-row font for the date line: `"plain"` (aliases `"system"`, `"normal"`, `"default"`, `"none"`) or any of the 27 Unicode font names/aliases (degrades to plain text on bare TTY without TTF or if wider than the cell; `sup` omits commas). |
+| `date-font` | string | `"plain"` | Independent single-row font for the date line: `"plain"` (aliases `"system"`, `"normal"`, `"default"`, `"none"`) or any of the 27 Unicode font names/aliases (see [fonts.md](fonts.md#unicode-fonts); degrades to plain text on bare TTY without TTF or if wider than the cell; `sup` omits commas). |
 | `align` | string | `"left"` | Horizontal alignment (`left`, `center`, `right`, `start`, `end`). |
 | `color-token` | string | `"accent"` | Layout/theme color token name (`accent`, `title`, `text`, etc.). |
 | `timezone` | string | `"local"` | `local` / `auto`, fixed UTC offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`), or IANA zone name (e.g., `America/New_York`, recommended for automatic DST transitions). |

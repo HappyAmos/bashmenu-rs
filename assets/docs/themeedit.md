@@ -183,7 +183,8 @@ stays blank for non-color tokens or category headings.
     plus 11 digit-capable Unicode styles `double`, `wide`, `serif-bold`,
     `sup`, `sub`, `circled`, `bubble-dark` (alias `circled-dark`), `flip`,
     `braille`, `outlined`, `segmented`), `Date` (`true` / `false`),
-    `Date Font` (cycles `plain` plus all 27 single-row Unicode font styles),
+    `Date Font` (cycles `plain` plus all 27 single-row Unicode font styles;
+    see [fonts.md](fonts.md#big-fonts)),
     `Align` (`left`, `center`, `right`), `Color Token` (`accent`, `title`,
     `text`, `highlight`,
     `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`), `Timezone`
@@ -247,4 +248,5 @@ the Save As dialog automatically.
 ## Related Documentation
 
 - [schema.md — `bashmenu.themes`](schema.md#bashmenu-themes)
+- [fonts.md — Big Fonts, Unicode Styles & Bundled Fonts](fonts.md)
 - [layouts.md — HTML Layouts Reference](layouts.md)

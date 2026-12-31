@@ -269,6 +269,7 @@ authoritative reference in [widgets.md](widgets.md):
 
 - [index.md — Documentation Index](index.md)
 - [widgets.md — Layout Widgets & Plugins Reference](widgets.md)
+- [fonts.md — Big Fonts, Unicode Styles & Bundled Fonts](fonts.md)
 - [layouts.md — HTML Layouts Reference](layouts.md)
 - [schema.md — `bashmenu.themes` (`widget-plugins`)](schema.md#bashmenu-themes)
 - [themeedit.md — `Widgets:` Controls](themeedit.md)

@@ -73,7 +73,7 @@ bmpager --imh assets/docs/bashmenu.md
 including tables, heading anchors (`<a id="...">`), inline images, all **27
 Unicode font tags** (`[font=<name>]` / `[ufont=<name>]` BBCode and
 `<font face="<name>">` / `font="<name>"` HTML; see
-[macros.md — Unicode Font Styles](macros.md#unicode-fonts)), and **multi-line
+[fonts.md — Unicode Font Styles](fonts.md#unicode-fonts)), and **multi-line
 Markdown table cells** using `<br>`, `<br/>`, `<br />`, or hard line breaks.
 On bare Linux TTYs without `/dev/fb0` TTF active, Unicode font tags fall back
 to plain ASCII automatically.

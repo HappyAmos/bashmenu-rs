@@ -101,7 +101,7 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
   ranges, `window` border keys, `background.renderer` (`pixel`, `ansi`, or
   `auto`), `toast.style`, `widget-clocks.<id>` settings (`format`, `font`
   including all 9 big fonts and 27 Unicode fonts, `date-font` (`plain` or any
-  of the 27 Unicode fonts), `align`, `color-token`,
+  of the 27 Unicode fonts; see [fonts.md](fonts.md)), `align`, `color-token`,
   `timezone`, `label`, `show-timezone`, and `label-pos`), and `widget-plugins.<id>` attributes
   (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`,
   `tint-borders`, `refresh`, and `align`).

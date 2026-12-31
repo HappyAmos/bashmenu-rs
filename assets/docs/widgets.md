@@ -5,7 +5,7 @@
 
 - [← Documentation Index](index.md)
 - [1. Overview](#overview)
-- [2. Big-Font Engine (9 Multi-Row + 27 Unicode) & Responsive Fallback](#big-font-engine)
+- [2. Big-Font Engine (Summary)](#big-font-engine)
 - [3. `<object type="clock" />`](#clock-object)
 - [4. `<object type="banner" />`](#banner-object)
 - [5. `<object type="spinner" />`](#spinner-object)
@@ -39,66 +39,21 @@ layout families, see [HTML Layouts Reference — Modal Slots](layouts.md#modal-o
 ---
 
 <a id="big-font-engine"></a>
-## 2. Big-Font Engine (9 Multi-Row + 27 Unicode) & Responsive Fallback
+## 2. Big-Font Engine (Summary)
 
-Both `<object type="clock" />` and `<object type="banner" />` (and the
-interactive `{clock}` modal) share a zero-dependency ANSI/Unicode block-glyph
-font engine supporting **9 multi-row/plain styles** plus all **27 single-row
-Unicode font styles** (`1` row tall; see
-[macros.md — Unicode Font Styles](macros.md#unicode-fonts), degrading cleanly
-to plain text on bare Linux TTYs without `/dev/fb0` TTF active):
+`<object type="clock" />`, `<object type="banner" />`, and the interactive
+`{clock}` modal share a zero-dependency ANSI/Unicode block-glyph engine with
+**9 multi-row/plain styles** (`system`, `mini`, `thin`, `retro`, `led`,
+`led-bold`, `block`, `compact`, `tall`) plus all **27 single-row Unicode font
+styles** (with a curated 20-font `{clock}` cycle, natural `height="auto"`
+sizing, and automatic responsive/bare-TTY fallback).
 
-| Style (`font` / `style`) | Aliases | Height | Appearance |
-| :--- | :--- | :--- | :--- |
-| `system` | `plain`, `normal`, `tiny`, `1row` | 1 row | Plain 1-row terminal text with colon-blink support. |
-| `mini` | `small`, `3row`, `half-mini` | 3 rows | Compact 3-row half-block glyphs (bare-TTY safe). |
-| `thin` | `line`, `wire` | 3 rows | Cap-aligned 3-row box-drawing line-art glyphs. |
-| `retro` | `large-type`, `large_type`, `largetype`, `hp` | 3 rows | Unicode 16.0 Legacy Computing Large Type Pieces (`U+1CE1A–U+1CE50`, HP terminal style; degrades to `thin` on bare TTY without TTF). |
-| `led` | `7seg`, `digital` | 4 rows | Crisp thin 7-segment LED (`▌▐▀▄ `, bare-TTY safe). |
-| `led-bold` | `led_bold`, `ledbold` | 4 rows | Chunky gapped 7-segment LED (`█▀▄ `, bare-TTY safe). |
-| `block` | `half`, `half-block` | 4 rows | Bold retro half-block glyphs (bare-TTY safe). |
-| `compact` | `quad`, `quadrant` | 4 rows | Half-width 2×2 quadrant-block glyphs. |
-| `tall` | `banner`, `big` | 7 rows | Solid full-block banner glyphs (bare-TTY safe). |
-| *(27 Unicode styles)* | see [macros.md](macros.md#unicode-fonts) | 1 row | Single-row Unicode transform (`double`, `wide`, `serif-bold`, `sup`, `sub`, `circled`, `bubble-dark`/`circled-dark`, `flip`, `braille`, `outlined`, `segmented`, etc.; plain text on bare TTY without TTF). |
+For the full style tables, aliases, `7seg` vs. `segmented` behavior,
+`sup`/`sub` clock separators, `height="auto"` sizing rules, and fallback
+logic, see:
 
-In `{clock}` (`b` forward / `B` backward) and `themeedit`
-(`Widgets: -> <clock-id> -> Font`), cycling steps through a curated **20-font
-clock cycle**: the 9 built-in styles above plus 11 digit-capable Unicode styles
-(`double`, `wide`, `serif-bold`, `sup`, `sub`, `circled`, `bubble-dark` (alias
-`circled-dark`), `flip`, `braille`, `outlined`, `segmented`). Note that on
-`<object type="clock|banner">`, `font="7seg"` still maps to 4-row `led` (use
-`font="segmented"` or `lcd` for single-row Unicode 7-segment digits). In `sup`
-and `sub` clocks, time separators render as inline-sized `˙` (`U+02D9`) or `.`
-instead of oversized `:`, and `sup` date lines omit commas so baseline commas do
-not hang beneath raised letters.
-
-### Natural `height="auto"` Sizing
-
-When a `<tbody>` (or nested child section) uses `height="auto"` around a big
-widget, the solver reserves the font's natural height (`1` for `system` and
-Unicode styles; `3` for `mini`, `thin`, and `retro`; `4` for `led`, `led-bold`,
-`block`, and `compact`; `7` for `tall`). For `<object type="clock" />`:
-
-- `date="true"` adds **`+1` row** (e.g., `2` for `system`, `4` for
-  `mini`/`thin`, `5` for `led`).
-- `label-pos="top"` or `"bottom"` with a visible label adds **`+1` row**
-  (so `date="true"` **plus** `label-pos="top"` or `"bottom"` adds **`+2` rows**).
-- `label-pos="inline"` adds **`+1` row** only when `date="false"` and a label
-  or timezone readout is visible.
-
-### Responsive Fallback
-
-When the solved area is smaller than the requested font, rendering scales down
-automatically without clipping:
-
-1. If height is `3` rows and the requested font is taller than `3`, it steps
-   down to `mini`.
-2. If `tall` is selected and height is under `7` rows, it steps down to
-   `block`.
-3. If the rendered text is wider than the available columns and height is at
-   least `4`, it tries `compact`.
-4. If it still does not fit or height is under `3` rows, it falls back to
-   plain single-line text.
+- [fonts.md — Multi-Row Big-Font Engine (9 Styles)](fonts.md#big-fonts)
+- [fonts.md — Single-Row Unicode Font Styles (27 Styles)](fonts.md#unicode-fonts)
 
 ---
 
@@ -377,6 +332,9 @@ layouts).
 <a id="related"></a>
 ## Related Documentation
 
+- [fonts.md — Big Fonts, Unicode Styles & Bundled Fonts](fonts.md) (all 9
+  multi-row fonts, 27 Unicode styles, 20-font `{clock}` cycle, and fallback
+  rules)
 - [layouts.md — HTML Layouts Reference](layouts.md) (grid structure, 22 layout
   families, and [all 60 modal `<object>` slots](layouts.md#modal-objects))
 - [plugins-and-scripts.md — Scripts, Templates & Execution Modes](plugins-and-scripts.md)

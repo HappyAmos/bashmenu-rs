@@ -31,7 +31,8 @@ specification, or feature guide.
 | :--- | :--- | :--- |
 | [schema.md](schema.md) | File Formats & Schemas | Complete specs for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, folder-based Markdown notebooks, `cheat.yml`, and HTML layouts. |
 | [layouts.md](layouts.md) | HTML Layouts Reference | All 22 app and modal layout types, valid tags, attributes (multi-edge `border`, `padding`, default text wrapping), all 60 modal `<object>` slots, `<hr length="window" />`, and `height="auto"`. |
-| [widgets.md](widgets.md) | Layout Widgets & Plugins | `<object type="clock" />`, `<object type="banner" />`, `<object type="spinner" />`, `<object type="plugin" />`, `<widget id="..." />`, 9-big + 27-Unicode font engine, `data-*` variables, and all 16 bundled plugins. |
+| [widgets.md](widgets.md) | Layout Widgets & Plugins | `<object type="clock" />`, `<object type="banner" />`, `<object type="spinner" />`, `<object type="plugin" />`, `<widget id="..." />`, `data-*` variables, and all 16 bundled plugins (font tables in [fonts.md](fonts.md)). |
+| [fonts.md](fonts.md) | Big Fonts, Unicode Styles & Bundled Fonts | All 9 multi-row big fonts, 27 single-row Unicode font styles, the 20-font `{clock}` cycle, responsive & bare-TTY fallbacks, bundled SIL OFL fonts, `fontconfig` registration, and `/dev/fb0` font precedence. |
 | [macros.md](macros.md) | Macros, Placeholders & Formatting | Dynamic input prompts, file/dir pickers, system placeholders, Nerd Fonts/emoji icons, and BBCode styling. |
 | [imh.md](imh.md) | Interactive Markdown/HTML (`[IMH]`) | Building interactive terminal forms and multi-language scripted apps with `bashmenu --imh`. |
 | [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Execution Modes | Bundled scripts and templates, `# DEPENDENCIES:`, `inject_block`, execution modes, multi-platform notes, and pointer to [widgets.md](widgets.md). |
@@ -76,9 +77,15 @@ menus, plugins, or `[IMH]` documents (every link works inside `bmpager` via
 
 ### Formatting, Macros & Pickers
 
-- [27 Unicode Font Tags (`[font=...]` / `<font face="...">`)](macros.md#unicode-fonts)
+- [27 Unicode Font Tags (`[font=...]` / `<font face="...">`)](fonts.md#unicode-fonts)
   — canonical names, aliases, `wide`/`flip` width behavior, and bare-TTY ASCII
   fallback
+- [9 Multi-Row Big Fonts & 20-Font `{clock}` Cycle](fonts.md#big-fonts) —
+  `system`, `mini`, `thin`, `retro`, `led`, `led-bold`, `block`, `compact`,
+  `tall`, `height="auto"` sizing, and responsive fallback
+- [Bundled TrueType Fonts & `fontconfig` Fallbacks](fonts.md#bundled-fonts) —
+  `JuliaMono`, `JetBrainsMonoNerdFontMono`, `BabelStonePseudographica`,
+  `FairfaxHD`, and `/dev/fb0` font precedence
 - [BBCode Colors & Style Tags](macros.md#bbcode) — `[b]`, `[color=#rrggbb]`,
   `[bg=...]`, `[/]`, and escaping
 - [Interactive Prompts & Pickers](macros.md#input-directives) — `{param}`,

@@ -325,7 +325,7 @@ layout. Press `Tab` / `Shift+Tab` (or click a tab) to switch modes:
   (layout clocks can also style the date line independently with `date-font`;
   see [widgets.md](widgets.md#clock-object)).
   All 27 Unicode font styles are accepted in HTML layouts and
-  `bashmenu.themes`. Press `Ctrl+C` or `c` to copy the active readout to the
+  `bashmenu.themes` (full tables in [fonts.md](fonts.md#big-fonts)). Press `Ctrl+C` or `c` to copy the active readout to the
   clipboard, and `Esc` or `q` (or `[X]`) to close the modal. Active
   stopwatches and timers keep running in the background and display a live
   status gutter badge (`SW MM:SS` or `TMR MM:SS`).
@@ -733,7 +733,8 @@ Unicode 13.0–17.0 `Symbols for Legacy Computing` `U+1FB00–U+1FBFF` and
 automatic sibling `Bold`/`Italic`/`BoldItalic` faces (plus faux-bold fallback)
 and up to 4 Unicode/Math/Legacy fallback fonts (`JuliaMono-Regular`,
 `BabelStonePseudographica`, `FairfaxHD`, plus system fallbacks) plus a Nerd
-Font PUA icon fallback when needed. `/dev/fb0` font precedence is
+Font PUA icon fallback when needed (see
+[fonts.md — Bundled Fonts & `fontconfig`](fonts.md#bundled-fonts)). `/dev/fb0` font precedence is
 `bm-kitty --font` > explicit `settings.framebuffer_font` > `BASHMENU_FB_FONT`
 (used in `auto` mode as a direct font path) > auto-discovered Nerd Font.
 

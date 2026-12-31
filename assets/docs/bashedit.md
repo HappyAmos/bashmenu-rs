@@ -111,7 +111,7 @@ bashedit path/to/file.txt
   enables `{command:...}` evaluation. Both preview modes support all **27
   Unicode font tags** (`[font=<name>]` / `[ufont=<name>]` and
   `<font face="<name>">` / `font="<name>"`; see
-  [macros.md — Unicode Font Styles](macros.md#unicode-fonts)) and multi-line
+  [fonts.md — Unicode Font Styles](fonts.md#unicode-fonts)) and multi-line
   `<br>` / `<br/>` / `<br />` Markdown table cells.
 - **HTML & Layout Reference (`Shift+F8`):** Opens `assets/docs/layouts.md` in
   `bmpager` (with an inline modal fallback if `bmpager` is unavailable), also
