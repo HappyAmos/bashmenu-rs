@@ -182,6 +182,15 @@
   `BigFontStyle::CLOCK_CYCLE` for `{clock}`/`themeedit` — always derive
   cross-crate picker lists from `CLOCK_CYCLE`, never hardcoded string copies);
   `retro` degrades to `thin` on bare TTYs; 3 rows is the shortest legible floor.
+  When adding or editing Unicode block-art, Large Type Pieces, or styled
+  punctuation, rasterize bitmaps/vertical metrics directly from the bundled
+  TTFs in `defaults/fonts/` (e.g., via `libfreetype.so.6`) rather than guessing
+  codepoints. `<object type="clock" />` supports `date-font` (`plain` or any of
+  the 27 `UnicodeFont` styles, synced with `widget-clocks.<id>.date-font`,
+  `themeedit`, and `ymlcheck`); `sup`/`sub` clocks use inline `˙`/`.`
+  separators, `sup` clock dates omit commas, and
+  `natural_cell_content_width_with_styles` must measure the styled date width
+  so `date-font="wide"` never undersizes `width="auto"` columns.
   `parse_section_border_str` and `padding` accept space, comma, and semicolon
   delimiters for multi-edge and style+edge combinations (e.g.,
   `double, top, bottom`). For multi-row auto-sized grids with fused
