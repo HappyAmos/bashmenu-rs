@@ -348,7 +348,7 @@ primary signature slot (listed first below):
 | `scrollbar` | `true`, `false` | Show or hide the modal scrollbar for this slot (omitted = modal default). |
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this cell (alias: `tint-opacity`). |
 | `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
-| `font` / `unicode-font` | 25 Unicode font names/aliases | Applies a single-codepoint Unicode font style to direct static cell text (see [macros.md](macros.md#unicode-fonts)). |
+| `font` / `unicode-font` | 27 Unicode font names/aliases | Applies a single-codepoint Unicode font style to direct static cell text (see [macros.md](macros.md#unicode-fonts)). |
 
 - **Two-tier horizontal `width="auto"` allocation (multi-column rows):**
   1. **Rigid `width="auto"` columns first:** Columns containing rigid widgets
@@ -484,7 +484,7 @@ widget attributes):
 - **Big-font `<object type="clock" />` & `<object type="banner" />`:** See
   [widgets.md — Clock](widgets.md#clock-object),
   [widgets.md — Banner](widgets.md#banner-object), and the
-  [8-Style Big-Font Engine](widgets.md#big-font-engine).
+  [Big-Font Engine (9 Multi-Row + 27 Unicode)](widgets.md#big-font-engine).
 - **Animated `<object type="spinner" />`:** See
   [widgets.md — Spinner](widgets.md#spinner-object).
 

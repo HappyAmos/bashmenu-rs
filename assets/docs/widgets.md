@@ -5,7 +5,7 @@
 
 - [← Documentation Index](index.md)
 - [1. Overview](#overview)
-- [2. 8-Style Big-Font Engine & Responsive Fallback](#big-font-engine)
+- [2. Big-Font Engine (9 Multi-Row + 27 Unicode) & Responsive Fallback](#big-font-engine)
 - [3. `<object type="clock" />`](#clock-object)
 - [4. `<object type="banner" />`](#banner-object)
 - [5. `<object type="spinner" />`](#spinner-object)
