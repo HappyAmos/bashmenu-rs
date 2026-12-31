@@ -604,23 +604,44 @@ shortcuts:
 <a id="notebooks"></a>
 ## 5. Folder-Based Markdown Notebooks (`notebooks/<Name>/`)
 
-Each notebook is a directory under `{notebooks_dir}` (unified as
+Each notebook is a folder under `{notebooks_dir}` (unified as
 `<effective_config_dir>/notebooks` across standard, `--repo`, and `--local`
 modes—for example, `defaults/notebooks/Notes/` or
 `~/.config/bashmenu/notebooks/Notes/`).
 
+### Notebooks Root vs. Direct Notebook Shortcut
+
+- **Notebooks Root (`{notebooks_dir}`):** `defaults/bashmenu.mnu` points to
+  `Notes [{notebooks_dir}]`. Opening the root directory automatically discovers
+  and lists every non-hidden subfolder as a notebook (using `.notebook.yml`'s
+  `title` if present, otherwise the directory name). **No loose `.md` notes go
+  in the root `notebooks/` folder**—only notebook subfolders.
+- **Direct shortcut (`{notebooks_dir}/Notes`):** Pointing a `type: notebook`
+  menu item straight at a specific notebook folder still opens that notebook
+  directly.
+- **Nested subfolders:** Any notebook or subfolder can contain nested
+  subfolders to any depth. Subfolders are pinned above notes, sorted with
+  `#`-prefixed titles first and then case-insensitive ASCII alphabetical order.
+- **Reserved names:** Hidden dotfiles (`.*`), `.`, `..`, `attachments/`
+  (case-insensitive), and names containing `/`, `\`, or control characters are
+  always skipped on scan and rejected on create or rename.
+
 Directory layout:
 
 ```text
-notebooks/Notes/
-├── .notebook.yml
-├── welcome-to-bashmenu.md
-├── keyboard-shortcuts.md
-├── project-roadmap.md
-├── .welcome-to-bashmenu.md.swp   # temporary edit swap dotfile
-└── attachments/
-    └── welcome-to-bashmenu/
-        └── photo.png
+notebooks/
+└── Notes/
+    ├── .notebook.yml
+    ├── welcome-to-bashmenu.md
+    ├── keyboard-shortcuts.md
+    ├── project-roadmap.md
+    ├── .welcome-to-bashmenu.md.swp   # temporary edit swap dotfile
+    ├── Work/                         # optional nested subfolder
+    │   ├── .notebook.yml
+    │   └── standup.md
+    └── attachments/
+        └── welcome-to-bashmenu/
+            └── photo.png
 ```
 
 ### `.notebook.yml` (Optional Notebook Metadata)
@@ -644,8 +665,10 @@ sort: alpha
 
 ### Note Files (`*.md`) and YAML Frontmatter
 
-Each visible `.md` file (case-insensitive extension) represents one note.
-Dotfiles (`.*`), subdirectories, and non-`.md` files are ignored.
+Each visible `.md` file (case-insensitive extension) inside a notebook or
+subfolder represents one note. Dotfiles (`.*`), reserved `attachments/`
+directories, and non-`.md` files are ignored as notes (non-reserved subfolders
+appear above notes).
 
 ```markdown
 ---
@@ -703,6 +726,20 @@ Write CommonMark Markdown notes here.
   rename into place. Concurrent edit swap files live as dotfiles inside the
   notebook folder (`.<slug>.md.swp`).
 
+### In-TUI Keybindings and Symlink Safety
+
+- **In Notebooks Root (`{notebooks_dir}`):** `Ins` / `Alt+N` creates a new
+  notebook, `Enter` opens it, `Alt+M` renames it, and `Del` / `Alt+D` deletes
+  it (with a confirmation dialog showing recursive note and subfolder counts).
+- **Inside a Notebook or Subfolder:** `Ins` / `Alt+N` creates a note, `Alt+F`
+  creates a new subfolder, `Alt+M` smart-renames the selected note or
+  subfolder, and `Del` / `Alt+D` smart-deletes the selected note or subfolder
+  (with confirmation).
+- **Symlink safety:** Deleting a symlinked notebook or subfolder unlinks only
+  the symlink without touching the external target (recursive delete counts
+  report `0` notes / `0` subfolders for a symlinked folder). Renaming a
+  symlinked folder never overwrites `.notebook.yml` inside the target.
+
 ### Converting Legacy YAML Notebooks
 
 BashMenu does not dual-read legacy `*.yml` notebooks. To convert legacy YAML
@@ -718,10 +755,10 @@ With no arguments, the script converts all `*.yml` / `*.yaml` files in
 `~/.config/bashmenu/notebooks/` into `notebooks/<Title>/*.md` plus
 `.notebook.yml`, backs up originals to `*.bak`, and updates
 `{notebooks_dir}/notes.yml` references in `~/.config/bashmenu/bashmenu.mnu`
-to `{notebooks_dir}/Notes` (saving a `.bak` copy first).
+to `{notebooks_dir}` (saving a `.bak` copy first).
 
-Validate any notebook directory with `ymlcheck -n` (see
-[ymlcheck.md](ymlcheck.md)).
+Validate a notebooks root or single notebook directory recursively with
+`ymlcheck -n` (see [ymlcheck.md](ymlcheck.md)).
 
 ---
 

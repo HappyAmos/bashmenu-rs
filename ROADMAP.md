@@ -201,12 +201,14 @@ script syntax errors are caught before runtime:
 ## 6. Folder-Based Markdown Notebooks, Joplin Parity & Cloud Sync
 
 > **Passes 1 & 2 Completed:** The folder-based Markdown notebook engine
-> (`notebook.rs`), `.notebook.yml` metadata, YAML frontmatter, drop-in `.md`
-> handling, `attachments/<slug>/` backend, unified `{notebooks_dir}`,
+> (`notebook.rs`), Notebooks Root auto-discovery (`{notebooks_dir}`), nested
+> subfolders with in-TUI folder CRUD (`Ins`/`Alt+N`, `Alt+F`, `Alt+M`,
+> `Del`/`Alt+D`, symlink-safe delete/rename), `.notebook.yml` metadata, YAML
+> frontmatter, drop-in `.md` handling, `attachments/<slug>/` backend,
 > `defaults/notebooks/Notes/`, `defaults/scripts/yamlfoldermenuconvert.sh`,
-> `ymlcheck -n`, and folder-based `notes-digest.sh` are implemented. **Pass 3**
-> (attachments UX/viewer, tags UI/filtering, and optional Joplin bridge) and
-> **Section 6.4** (cloud sync) remain upcoming.
+> recursive `ymlcheck -n`, and recursive `notes-digest.sh` are implemented.
+> **Pass 3** (attachments UX/viewer, tags UI/filtering, and optional Joplin
+> bridge) and **Section 6.4** (cloud sync) remain upcoming.
 
 Notebooks now live as plain folders of Markdown files rather than monolithic
 YAML files (`notes.yml`), making notes easier to browse, back up, edit with any
@@ -216,13 +218,19 @@ separate, optional layer.
 
 ### 1. Forward-Thinking Storage (`Folder = Notebook`, `.md = Note`) *(Completed)*
 
-- **One folder per notebook:** Monolithic `notes.yml` files are replaced by a
-  root `notebooks/` directory holding one folder per notebook (for example,
-  `defaults/notebooks/Notes/` with `welcome-to-bashmenu.md`,
-  `keyboard-shortcuts.md`, and `project-roadmap.md`), where each note is its
-  own `.md` file. `{notebooks_dir}` resolves uniformly to
-  `<effective_config_dir>/notebooks` across standard, `--repo`, and `--local`
-  modes.
+- **One folder per notebook & nested subfolders:** Monolithic `notes.yml` files
+  are replaced by a root `notebooks/` directory holding one folder per notebook
+  (for example, `defaults/notebooks/Notes/` with `welcome-to-bashmenu.md`,
+  `keyboard-shortcuts.md`, and `project-roadmap.md`). `{notebooks_dir}`
+  resolves uniformly to `<effective_config_dir>/notebooks` across standard,
+  `--repo`, and `--local` modes. Opening `{notebooks_dir}` enters **Notebooks
+  Root** mode, auto-discovering all non-hidden notebook subfolders (no loose
+  notes in the root folder); pointing directly at `{notebooks_dir}/Notes` still
+  works as a shortcut. Notebooks and subfolders support nested subfolders to
+  any depth (pinned above notes, `#`-pinned first, then case-insensitive ASCII
+  alpha), with reserved `attachments/` and hidden dotfiles skipped and rejected
+  on create/rename, plus symlink-safe in-TUI CRUD (`Ins`/`Alt+N`, `Alt+F`,
+  `Alt+M`, `Del`/`Alt+D` with recursive delete counts).
 - **Per-notebook `.notebook.yml`:** Stores notebook-level metadata inside each
   folder, including `title`, `format` (default `markdown`), `sort` (`alpha`,
   `created`, or `modified`), and preserved unknown/future keys (such as
@@ -266,15 +274,19 @@ separate, optional layer.
   frontmatter (`id` UUID, `created` seeded from the original OS timestamp, and
   `modified` set to current UTC). Unknown or foreign frontmatter keys from
   Joplin, Obsidian, or other tools are preserved untouched when saving.
-  Dotfiles, subdirectories, and non-`.md` files are quietly ignored.
-- **Tooling integration *(Completed)*:** `ymlcheck -n` validates folder-based
-  notebooks (`.notebook.yml`, frontmatter errors across all notes including
-  tombstones, empty titles, duplicate `id`s, and duplicate live titles).
-  `notes-digest.sh` reads `notebooks/Notes/*.md` directly in pure POSIX
-  `awk`, honors `BASHMENU_REPO_DIR` / `BASHMENU_LOCAL_DIR` / `XDG_CONFIG_HOME`,
-  ignores tombstoned notes, skips fenced code blocks, supports both
-  `- [ ]`/`- [x]` and `* [ ]`/`* [x]` checklists, and sorts by `created` /
-  `modified` frontmatter timestamps written automatically by `notebook.rs`.
+  Dotfiles, reserved `attachments/` folders, and non-`.md` files are quietly
+  ignored as notes (non-reserved subfolders appear above notes).
+- **Tooling integration *(Completed)*:** `ymlcheck -n` validates a notebooks
+  root or single notebook recursively (skipping dotfiles, `attachments/`, and
+  directory symlinks), checking `.notebook.yml`, frontmatter errors across all
+  notes including tombstones, empty titles, duplicate live titles per folder,
+  and global UUID uniqueness across folders. `notes-digest.sh` recursively
+  scans `notebooks/Notes/*.md` in pure POSIX `awk` (skipping dotfiles,
+  `attachments/`, and directory symlinks), honors `BASHMENU_REPO_DIR` /
+  `BASHMENU_LOCAL_DIR` / `XDG_CONFIG_HOME`, ignores tombstoned notes, skips
+  fenced code blocks, supports both `- [ ]`/`- [x]` and `* [ ]`/`* [x]`
+  checklists, and sorts by `created` / `modified` frontmatter timestamps
+  written automatically by `notebook.rs`.
 
 ### 2. Joplin Compatibility Target & Markdown Ecosystem Parity *(Upcoming — Pass 3)*
 
@@ -299,14 +311,14 @@ separate, optional layer.
   `save_notebook`, `notes-digest.sh`, and `ymlcheck -n`) works exclusively with
   folder-based `.md` notebooks. `defaults/notes.yml` has been removed and
   replaced by `defaults/notebooks/Notes/`, and `defaults/bashmenu.mnu` points
-  to `Notes [{notebooks_dir}/Notes]`.
+  to `Notes [{notebooks_dir}]` (Notebooks Root auto-discovery).
 - **Standalone converter (`defaults/scripts/yamlfoldermenuconvert.sh`):** A
   zero-dependency helper script converts legacy YAML `*.yml` / `*.yaml`
   notebooks into `notebooks/<Title>/*.md` plus `.notebook.yml`, generates
   UUID v4 `id` values and UTC timestamps, backs up each original file to
   `*.bak`, and (when run with no arguments) updates
   `{notebooks_dir}/notes.yml` references in `~/.config/bashmenu/bashmenu.mnu`
-  to `{notebooks_dir}/Notes` (saving a `.bak` copy first).
+  to `{notebooks_dir}` (saving a `.bak` copy first).
 
 ### 4. Decoupled Cloud Sync & Future Clients *(Upcoming)*
 

@@ -89,10 +89,26 @@ pub enum MenuAction {
     },
     /// Create a new note inside current notebook
     NewNote(String),
+    /// Create a new notebook (in notebooks root) or subfolder (inside a notebook)
+    NewNotebookFolder(String),
     /// Rename selected note inside current notebook
     RenameNote(String),
+    /// Rename selected notebook or subfolder
+    RenameNotebookFolder {
+        /// Path to the folder being renamed
+        folder_path: String,
+        /// Current display title of the folder
+        current_title: String,
+    },
     /// Delete selected note inside current notebook
     DeleteNote(String),
+    /// Delete selected notebook or subfolder (after confirmation)
+    DeleteNotebookFolder {
+        /// Path to the folder being deleted
+        folder_path: String,
+        /// Current display title of the folder
+        title: String,
+    },
     /// Exit the menu application
     Exit,
 }
@@ -108,9 +124,11 @@ struct MenuLevel {
     selected_idx: usize,
     /// Vertical scrolling offset in rows
     scroll_offset: usize,
-    /// Whether this navigation level represents a notebook submenu
+    /// Whether this navigation level represents a notebook or notebooks-root submenu
     is_notebook: bool,
-    /// Notebook source file path if this level is a notebook view
+    /// Whether this navigation level is the root notebooks directory (subfolders only, no notes)
+    is_notebooks_root: bool,
+    /// Notebook or notebooks-root directory path if this level is a notebook view
     notebook_file: Option<String>,
     /// Whether this navigation level is the root of a linked external `.mnu` file
     is_external_menu: bool,
@@ -225,6 +243,7 @@ impl MenuView {
             selected_idx: 0,
             scroll_offset: 0,
             is_notebook: false,
+            is_notebooks_root: false,
             notebook_file: None,
             is_external_menu: false,
             source_file: None,
@@ -668,6 +687,7 @@ impl MenuView {
             selected_idx: root_sel,
             scroll_offset: root_scroll,
             is_notebook: false,
+            is_notebooks_root: false,
             notebook_file: None,
             is_external_menu: false,
             source_file: root_source_file,
@@ -685,8 +705,18 @@ impl MenuView {
 
             if curr_old.is_notebook {
                 if let Some(ref fp) = curr_old.notebook_file {
-                    if let Ok(nb) = bashmenu_core::load_notebook(fp) {
-                        let sub = bashmenu_core::build_notebook_submenu(fp, &nb);
+                    let rebuilt = if curr_old.is_notebooks_root {
+                        bashmenu_core::build_notebooks_root_submenu(
+                            std::path::Path::new(fp),
+                            &curr_old.title,
+                        )
+                        .ok()
+                    } else {
+                        bashmenu_core::load_notebook(fp)
+                            .ok()
+                            .map(|nb| bashmenu_core::build_notebook_submenu(fp, &nb))
+                    };
+                    if let Some(sub) = rebuilt {
                         let mut sel = curr_old.selected_idx;
                         if !sub.items.is_empty() && sel >= sub.items.len() {
                             sel = sub.items.len() - 1;
@@ -697,10 +727,12 @@ impl MenuView {
                             selected_idx: sel,
                             scroll_offset: curr_old.scroll_offset,
                             is_notebook: true,
+                            is_notebooks_root: curr_old.is_notebooks_root,
                             notebook_file: Some(fp.clone()),
                             is_external_menu: false,
                             source_file: curr_old.source_file.clone(),
                         });
+                        continue;
                     }
                 }
                 break;
@@ -724,6 +756,7 @@ impl MenuView {
                             selected_idx: sel,
                             scroll_offset: curr_old.scroll_offset,
                             is_notebook: false,
+                            is_notebooks_root: false,
                             notebook_file: None,
                             is_external_menu: true,
                             source_file: Some(fp.clone()),
@@ -765,6 +798,7 @@ impl MenuView {
                     selected_idx: sel,
                     scroll_offset: curr_old.scroll_offset,
                     is_notebook: false,
+                    is_notebooks_root: false,
                     notebook_file: None,
                     is_external_menu: false,
                     source_file: inherited_source,
@@ -779,14 +813,24 @@ impl MenuView {
         self.marquee_tracker.reset();
     }
 
-    /// Whether the currently displayed menu level is a notebook notes collection
+    /// Whether the currently displayed menu level is a notebook or notebooks-root view
     pub fn is_current_notebook(&self) -> bool {
         self.current_level().is_notebook
     }
 
-    /// Notebook file path if currently inside a notebook
+    /// Whether the currently displayed menu level is the root notebooks directory
+    pub fn is_current_notebooks_root(&self) -> bool {
+        self.current_level().is_notebooks_root
+    }
+
+    /// Notebook or notebooks-root directory path if currently inside a notebook view
     pub fn current_notebook_file(&self) -> Option<&str> {
         self.current_level().notebook_file.as_deref()
+    }
+
+    /// Title of the currently displayed menu level
+    pub fn current_level_title(&self) -> &str {
+        &self.current_level().title
     }
 
     /// Sets the canonical source `.mnu` file path of the root menu level.
@@ -816,12 +860,30 @@ impl MenuView {
             selected_idx: 0,
             scroll_offset: 0,
             is_notebook: false,
+            is_notebooks_root: false,
             notebook_file: None,
             is_external_menu: true,
             source_file: Some(filepath),
         });
         self.ensure_selectable();
         self.marquee_tracker.reset();
+    }
+
+    /// Pushes a dynamic notebooks-root submenu onto the stack (subfolders only, no notes)
+    pub fn push_notebooks_root(&mut self, title: String, items: Vec<MenuItem>, root_dir: String) {
+        let inherited_source = self.current_level().source_file.clone();
+        self.stack.push(MenuLevel {
+            title,
+            items,
+            selected_idx: 0,
+            scroll_offset: 0,
+            is_notebook: true,
+            is_notebooks_root: true,
+            notebook_file: Some(root_dir),
+            is_external_menu: false,
+            source_file: inherited_source,
+        });
+        self.ensure_selectable();
     }
 
     /// Pushes a dynamic notebook notes submenu onto the stack
@@ -833,6 +895,7 @@ impl MenuView {
             selected_idx: 0,
             scroll_offset: 0,
             is_notebook: true,
+            is_notebooks_root: false,
             notebook_file: Some(filepath),
             is_external_menu: false,
             source_file: inherited_source,
@@ -852,6 +915,7 @@ impl MenuView {
                 }
             }
         }
+        level.selected_idx = level.selected_idx.min(level.items.len().saturating_sub(1));
         self.ensure_selectable();
     }
 
@@ -1315,14 +1379,31 @@ impl MenuView {
             KeyCode::Char('q') if !has_alt && !has_ctrl => self.go_back(),
             KeyCode::Insert if self.is_current_notebook() => {
                 if let Some(fp) = self.current_notebook_file() {
-                    MenuAction::NewNote(fp.to_string())
+                    if self.is_current_notebooks_root() {
+                        MenuAction::NewNotebookFolder(fp.to_string())
+                    } else {
+                        MenuAction::NewNote(fp.to_string())
+                    }
                 } else {
                     MenuAction::None
                 }
             }
             KeyCode::Char('n') | KeyCode::Char('N') if has_alt && self.is_current_notebook() => {
                 if let Some(fp) = self.current_notebook_file() {
-                    MenuAction::NewNote(fp.to_string())
+                    if self.is_current_notebooks_root() {
+                        MenuAction::NewNotebookFolder(fp.to_string())
+                    } else {
+                        MenuAction::NewNote(fp.to_string())
+                    }
+                } else {
+                    MenuAction::None
+                }
+            }
+            KeyCode::Char('f') | KeyCode::Char('F')
+                if has_alt && self.is_current_notebook() && !self.is_current_notebooks_root() =>
+            {
+                if let Some(fp) = self.current_notebook_file() {
+                    MenuAction::NewNotebookFolder(fp.to_string())
                 } else {
                     MenuAction::None
                 }
@@ -1333,6 +1414,15 @@ impl MenuView {
                     let sel = &level.items[level.selected_idx];
                     if sel.r#type == MenuItemType::NotebookNote {
                         MenuAction::RenameNote(sel.label.clone())
+                    } else if sel.r#type == MenuItemType::Notebook {
+                        if let Some(fp) = sel.file.as_deref().or(sel.action.as_deref()) {
+                            MenuAction::RenameNotebookFolder {
+                                folder_path: fp.to_string(),
+                                current_title: sel.label.clone(),
+                            }
+                        } else {
+                            MenuAction::None
+                        }
                     } else {
                         MenuAction::None
                     }
@@ -1346,6 +1436,15 @@ impl MenuView {
                     let sel = &level.items[level.selected_idx];
                     if sel.r#type == MenuItemType::NotebookNote {
                         MenuAction::DeleteNote(sel.label.clone())
+                    } else if sel.r#type == MenuItemType::Notebook {
+                        if let Some(fp) = sel.file.as_deref().or(sel.action.as_deref()) {
+                            MenuAction::DeleteNotebookFolder {
+                                folder_path: fp.to_string(),
+                                title: sel.label.clone(),
+                            }
+                        } else {
+                            MenuAction::None
+                        }
                     } else {
                         MenuAction::None
                     }
@@ -1359,6 +1458,15 @@ impl MenuView {
                     let sel = &level.items[level.selected_idx];
                     if sel.r#type == MenuItemType::NotebookNote {
                         MenuAction::DeleteNote(sel.label.clone())
+                    } else if sel.r#type == MenuItemType::Notebook {
+                        if let Some(fp) = sel.file.as_deref().or(sel.action.as_deref()) {
+                            MenuAction::DeleteNotebookFolder {
+                                folder_path: fp.to_string(),
+                                title: sel.label.clone(),
+                            }
+                        } else {
+                            MenuAction::None
+                        }
                     } else {
                         MenuAction::None
                     }
@@ -1443,13 +1551,26 @@ impl MenuView {
     ///   configured `leader_key` hint last.
     pub fn get_help_tokens(&self) -> Vec<String> {
         if self.is_current_notebook() {
-            let new_note = t!("common.gutters.new_note");
-            let read = t!("common.gutters.read_note");
             let rename = t!("common.gutters.rename_note");
             let delete = t!("common.gutters.delete_note");
             let back = t!("common.gutters.back");
+            if self.is_current_notebooks_root() {
+                let new_nb = t!("common.gutters.new_notebook");
+                let open = t!("common.gutters.open_notebook");
+                return vec![
+                    format!("[INS]: {new_nb}"),
+                    format!("[ENTER]: {open}"),
+                    format!("[ALT+M]: {rename}"),
+                    format!("[DEL]: {delete}"),
+                    format!("[ESC]: {back}"),
+                ];
+            }
+            let new_note = t!("common.gutters.new_note");
+            let new_folder = t!("common.gutters.new_folder");
+            let read = t!("common.gutters.read_note");
             return vec![
                 format!("[INS]: {new_note}"),
+                format!("[ALT+F]: {new_folder}"),
                 format!("[ENTER]: {read}"),
                 format!("[ALT+M]: {rename}"),
                 format!("[DEL]: {delete}"),
@@ -1558,6 +1679,9 @@ impl MenuView {
         }
 
         // 2. Notebook contextual gutter actions
+        if !self.is_current_notebook() {
+            return MenuAction::None;
+        }
         if tok.contains("[ESC]")
             || tok.contains(": Back")
             || tok.ends_with(" Back")
@@ -1567,16 +1691,38 @@ impl MenuView {
         } else if tok.contains("[ENTER]")
             || tok.contains("Select")
             || tok.contains("Read")
+            || tok.contains("Open")
             || tok.contains(&t!("common.gutters.select"))
             || tok.contains(&t!("common.gutters.read_note"))
+            || tok.contains(&t!("common.gutters.open_notebook"))
         {
             self.activate_selected()
+        } else if tok.contains("[ALT+F]")
+            || tok.contains("New Folder")
+            || tok.contains(&t!("common.gutters.new_folder"))
+        {
+            if !self.is_current_notebooks_root() {
+                self.current_notebook_file()
+                    .map(|fp| MenuAction::NewNotebookFolder(fp.to_string()))
+                    .unwrap_or(MenuAction::None)
+            } else {
+                MenuAction::None
+            }
         } else if tok.contains("[INS]")
             || tok.contains("[ALT+N]")
             || tok.contains("New Note")
+            || tok.contains("New Notebook")
             || tok.contains(&t!("common.gutters.new_note"))
+            || tok.contains(&t!("common.gutters.new_notebook"))
         {
-            MenuAction::NewNote(String::new())
+            let Some(fp) = self.current_notebook_file() else {
+                return MenuAction::None;
+            };
+            if self.is_current_notebooks_root() {
+                MenuAction::NewNotebookFolder(fp.to_string())
+            } else {
+                MenuAction::NewNote(fp.to_string())
+            }
         } else if tok.contains("[ALT+M]")
             || tok.contains("Rename")
             || tok.contains(&t!("common.gutters.rename_note"))
@@ -1586,7 +1732,20 @@ impl MenuView {
                 .items
                 .get(self.current_level().selected_idx)
             {
-                MenuAction::RenameNote(item.label.clone())
+                if item.r#type == MenuItemType::NotebookNote {
+                    MenuAction::RenameNote(item.label.clone())
+                } else if item.r#type == MenuItemType::Notebook {
+                    item.file
+                        .as_deref()
+                        .or(item.action.as_deref())
+                        .map(|fp| MenuAction::RenameNotebookFolder {
+                            folder_path: fp.to_string(),
+                            current_title: item.label.clone(),
+                        })
+                        .unwrap_or(MenuAction::None)
+                } else {
+                    MenuAction::None
+                }
             } else {
                 MenuAction::None
             }
@@ -1600,7 +1759,20 @@ impl MenuView {
                 .items
                 .get(self.current_level().selected_idx)
             {
-                MenuAction::DeleteNote(item.label.clone())
+                if item.r#type == MenuItemType::NotebookNote {
+                    MenuAction::DeleteNote(item.label.clone())
+                } else if item.r#type == MenuItemType::Notebook {
+                    item.file
+                        .as_deref()
+                        .or(item.action.as_deref())
+                        .map(|fp| MenuAction::DeleteNotebookFolder {
+                            folder_path: fp.to_string(),
+                            title: item.label.clone(),
+                        })
+                        .unwrap_or(MenuAction::None)
+                } else {
+                    MenuAction::None
+                }
             } else {
                 MenuAction::None
             }
@@ -1848,6 +2020,7 @@ impl MenuView {
                     selected_idx: 0,
                     scroll_offset: 0,
                     is_notebook: false,
+                    is_notebooks_root: false,
                     notebook_file: None,
                     is_external_menu: false,
                     source_file: inherited_source,
@@ -1871,7 +2044,11 @@ impl MenuView {
             }
             MenuItemType::NotebookEmpty => {
                 let filepath = item.file.unwrap_or_default();
-                MenuAction::NewNote(filepath)
+                if self.is_current_notebooks_root() {
+                    MenuAction::NewNotebookFolder(filepath)
+                } else {
+                    MenuAction::NewNote(filepath)
+                }
             }
             MenuItemType::Back => self.go_back(),
             MenuItemType::Exit => MenuAction::Exit,
@@ -1904,7 +2081,11 @@ impl MenuView {
             }
             MenuItemType::Other(ref s) if s == "notebook_empty" => {
                 let filepath = item.file.unwrap_or_default();
-                MenuAction::NewNote(filepath)
+                if self.is_current_notebooks_root() {
+                    MenuAction::NewNotebookFolder(filepath)
+                } else {
+                    MenuAction::NewNote(filepath)
+                }
             }
             MenuItemType::Other(ref s) if s == "shortcuts_editor" || s == "shortcutedit" => {
                 MenuAction::LaunchShortcutEditor
@@ -6216,6 +6397,11 @@ mod tests {
             view.handle_key_with_modifiers(KeyCode::Char('n'), KeyModifiers::ALT),
             MenuAction::NewNote("/tmp/notes.yml".to_string())
         );
+        // Alt+F => NewNotebookFolder (subfolder inside notebook)
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Char('f'), KeyModifiers::ALT),
+            MenuAction::NewNotebookFolder("/tmp/notes.yml".to_string())
+        );
 
         // Alt+M => RenameNote
         assert_eq!(
@@ -6246,6 +6432,105 @@ mod tests {
             view.handle_key_with_modifiers(KeyCode::Char('n'), KeyModifiers::NONE),
             MenuAction::ViewNote { note_title, .. } if note_title == "Note 23"
         ));
+    }
+
+    #[test]
+    fn test_notebooks_root_and_subfolder_crud_shortcuts() {
+        let schema = MenuSchema {
+            title: "Main".to_string(),
+            items: vec![MenuItem {
+                label: "Notes".to_string(),
+                r#type: MenuItemType::Notebook,
+                file: Some("/tmp/notebooks".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), true, String::new());
+        let root_items = vec![
+            MenuItem::divider(),
+            MenuItem {
+                label: "Work".to_string(),
+                r#type: MenuItemType::Notebook,
+                file: Some("/tmp/notebooks/Work".to_string()),
+                action: Some("/tmp/notebooks/Work".to_string()),
+                ..Default::default()
+            },
+        ];
+        view.push_notebooks_root(
+            "Notes".to_string(),
+            root_items,
+            "/tmp/notebooks".to_string(),
+        );
+        assert!(view.is_current_notebook());
+        assert!(view.is_current_notebooks_root());
+
+        // Root view: Insert / Alt+N create notebook folder, Alt+F does nothing, Alt+M & Del target folder
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Insert, KeyModifiers::NONE),
+            MenuAction::NewNotebookFolder("/tmp/notebooks".to_string())
+        );
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Char('n'), KeyModifiers::ALT),
+            MenuAction::NewNotebookFolder("/tmp/notebooks".to_string())
+        );
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Char('f'), KeyModifiers::ALT),
+            MenuAction::None
+        );
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Char('m'), KeyModifiers::ALT),
+            MenuAction::RenameNotebookFolder {
+                folder_path: "/tmp/notebooks/Work".to_string(),
+                current_title: "Work".to_string(),
+            }
+        );
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Delete, KeyModifiers::NONE),
+            MenuAction::DeleteNotebookFolder {
+                folder_path: "/tmp/notebooks/Work".to_string(),
+                title: "Work".to_string(),
+            }
+        );
+
+        // Inside notebook with subfolder pinned above note: Alt+M & Del target the selected subfolder
+        let nb_items = vec![
+            MenuItem::divider(),
+            MenuItem {
+                label: "Sub".to_string(),
+                r#type: MenuItemType::Notebook,
+                file: Some("/tmp/notebooks/Work/Sub".to_string()),
+                action: Some("/tmp/notebooks/Work/Sub".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Note A".to_string(),
+                r#type: MenuItemType::NotebookNote,
+                file: Some("/tmp/notebooks/Work".to_string()),
+                action: Some("Note A".to_string()),
+                ..Default::default()
+            },
+        ];
+        view.push_notebook(
+            "Work".to_string(),
+            nb_items,
+            "/tmp/notebooks/Work".to_string(),
+        );
+        assert!(!view.is_current_notebooks_root());
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Char('m'), KeyModifiers::ALT),
+            MenuAction::RenameNotebookFolder {
+                folder_path: "/tmp/notebooks/Work/Sub".to_string(),
+                current_title: "Sub".to_string(),
+            }
+        );
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Delete, KeyModifiers::NONE),
+            MenuAction::DeleteNotebookFolder {
+                folder_path: "/tmp/notebooks/Work/Sub".to_string(),
+                title: "Sub".to_string(),
+            }
+        );
     }
 
     #[test]

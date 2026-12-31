@@ -116,6 +116,20 @@ You can also launch it with the `bm` symlink created by the installer.
 - Press `<Ctrl+Space>` (default `<leader>` key) to open the chord overlay.
 - Press `F1` through `F9` for default built-in actions defined in
   `shortcuts.yml`.
+- **Notebook & Notebooks Root controls:**
+  - **In Notebooks Root (`{notebooks_dir}`):** Lists all non-hidden notebook
+    subfolders automatically (no loose notes in the root folder). Press `Ins` /
+    `Alt+N` to create a notebook, `Enter` to open it, `Alt+M` to rename it, or
+    `Del` / `Alt+D` to delete it (confirmation shows recursive note/subfolder
+    counts). Pointing a menu item directly at `{notebooks_dir}/Notes` also
+    works as a direct shortcut.
+  - **Inside a Notebook or Subfolder:** Nested subfolders appear pinned above
+    notes (`#`-pinned first, then case-insensitive ASCII alpha). Press `Ins` /
+    `Alt+N` to create a note, `Alt+F` to create a subfolder, `Alt+M` to
+    smart-rename the selected note or subfolder, or `Del` / `Alt+D` to
+    smart-delete it with confirmation. Deleting a symlinked folder unlinks only
+    the symlink without removing the external target, and renaming one does not
+    modify `.notebook.yml` inside the target.
 
 ![Preview of leader key modal](../images/leader-modal.png)
 

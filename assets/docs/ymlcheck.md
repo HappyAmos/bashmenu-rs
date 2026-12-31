@@ -109,9 +109,13 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
   requires non-empty `description` on non-`builtin` entries, checks for
   duplicate active key bindings, and verifies `window_percent` bounds.
 - **`-n` / `--notebook`:** Expects a folder-based Markdown notebook directory
-  (rejecting plain files). Validates `.notebook.yml` (valid YAML and non-empty
-  `title`) and every `*.md` note (including tombstones) for YAML frontmatter
-  errors, empty titles, duplicate `id` values, and duplicate live titles.
+  or a notebooks root containing notebook subfolders (rejecting plain files).
+  Recurses into nested subfolders (skipping hidden dotfiles, reserved
+  `attachments/` directories, and directory symlinks), validates every
+  `.notebook.yml` (valid YAML and non-empty `title`), checks all `*.md` notes
+  (including tombstones) for YAML frontmatter errors, empty titles, and
+  duplicate live titles per folder, and enforces global `id` (UUID) uniqueness
+  across all folders.
 - **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
   non-empty `dir` string key.
 - **`-H` / `--layout`:** Checks an HTML-inspired TUI layout template
@@ -186,8 +190,9 @@ ymlcheck -c defaults/bashmenu.yml
 ymlcheck -m defaults/bashmenu.mnu
 ymlcheck -t defaults/bashmenu.themes
 ymlcheck -s defaults/shortcuts.yml
+ymlcheck -n defaults/notebooks
+ymlcheck -n ~/.config/bashmenu/notebooks
 ymlcheck -n defaults/notebooks/Notes
-ymlcheck -n ~/.config/bashmenu/notebooks/Notes
 ymlcheck -C cheat.yml
 ymlcheck -H layouts/menu.html
 ymlcheck -H layouts/note-layout.html

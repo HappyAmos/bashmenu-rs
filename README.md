@@ -590,13 +590,16 @@ and BBCode.
 ![Notebooks](assets/images/notebook.png)
 
 This is a notebook. Each notebook is a folder of plain Markdown (`.md`) files
-with optional YAML frontmatter and a `.notebook.yml` metadata file. You can
-keep as many notes and notebooks as you like, and drop plain `.md` files right
-into a notebook folder (run `defaults/scripts/yamlfoldermenuconvert.sh` once if
-you have legacy YAML notebooks to convert). When you first open a note, it's in
-View mode, where you can toggle checkboxes (`Space`, or click once to focus and
-click again to toggle) if you use it like a TODO list. You can press `<e>` to
-open the note editor (which also supports `Ctrl+Space` sticky mark mode).
+(with optional nested subfolders, YAML frontmatter, and a `.notebook.yml`
+metadata file) living under `~/.config/bashmenu/notebooks/`—which auto-discovers
+every notebook subfolder when opened. You can drop plain `.md` files right into
+a notebook folder (run `defaults/scripts/yamlfoldermenuconvert.sh` once if you
+have legacy YAML notebooks to convert). Press `Ins` / `Alt+N` to create a
+notebook or note, `Alt+F` to add a subfolder, `Alt+M` to rename, and `Del` /
+`Alt+D` to delete. When you first open a note, it's in View mode, where you can
+toggle checkboxes (`Space`, or click once to focus and click again to toggle)
+if you use it like a TODO list. You can press `<e>` to open the note editor
+(which also supports `Ctrl+Space` sticky mark mode).
 
 ![BashEdit](assets/images/bashedit-syntax.png)
 

@@ -24,13 +24,14 @@ mod ui_rpc;
 use anyhow::Result;
 use bashmenu_core::pick_random_theme;
 use bashmenu_core::{
-    add_or_update_note, build_notebook_submenu, clear_command_cache, delete_note, extract_toasts,
-    get_note_by_title, interpolate_placeholders, load_config, load_menu, load_notebook,
-    load_shortcuts, load_themes, markdown_reference_text, merge_note_content, rename_note,
-    resolve_notebook_path, resolve_shortcuts_path, save_config, save_notebook, t, BashMenuConfig,
-    ConfirmAction, DateTimePickerKind, ExecutionMode, MacroContext, MenuItem, MenuItemType,
-    MenuSchema, NoteItem, NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification,
-    ToastSeverity,
+    add_or_update_note, build_notebook_submenu, build_notebooks_root_submenu, clear_command_cache,
+    count_notebook_folder_contents, create_notebook_folder, delete_note, delete_notebook_folder,
+    extract_toasts, get_note_by_title, interpolate_placeholders, is_notebooks_root, load_config,
+    load_menu, load_notebook, load_shortcuts, load_themes, markdown_reference_text,
+    merge_note_content, rename_note, rename_notebook_folder, resolve_notebook_path,
+    resolve_shortcuts_path, save_config, save_notebook, t, BashMenuConfig, ConfirmAction,
+    DateTimePickerKind, ExecutionMode, MacroContext, MenuItem, MenuItemType, MenuSchema, NoteItem,
+    NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification, ToastSeverity,
 };
 use bashmenu_tui::{
     install_panic_hook, is_framebuffer_available, CalculatorAction, CalculatorModal, ClockAction,
@@ -1423,10 +1424,31 @@ enum ActiveModal {
     },
     /// Input prompt modal for creating a new note title.
     NewNoteTitle(String, InputModal),
+    /// Input prompt modal for creating a new notebook (root) or subfolder.
+    NewNotebookFolder {
+        parent_dir: String,
+        is_root: bool,
+        modal: InputModal,
+    },
     /// Input prompt modal for renaming an existing note title.
     RenameNoteTitle(String, String, InputModal),
+    /// Input prompt modal for renaming a notebook or subfolder.
+    RenameNotebookFolder {
+        parent_dir: String,
+        folder_path: String,
+        old_title: String,
+        is_root: bool,
+        modal: InputModal,
+    },
     /// Confirmation dialog for deleting an existing note.
     ConfirmDeleteNote(String, String, ConfirmModal),
+    /// Confirmation dialog for deleting a notebook or subfolder.
+    ConfirmDeleteNotebookFolder {
+        parent_dir: String,
+        folder_path: String,
+        is_root: bool,
+        modal: ConfirmModal,
+    },
     /// Confirmation dialog before executing a menu item action.
     ConfirmItem(Box<bashmenu_core::MenuItem>, ConfirmModal),
     /// Confirmation dialog for modular code block injection/removal.
@@ -1515,7 +1537,9 @@ impl ActiveModal {
             ActiveModal::DateTimePicker(_, m) => return Some(m.dialog_rect(area)),
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
+            | ActiveModal::NewNotebookFolder { modal: m, .. }
             | ActiveModal::RenameNoteTitle(_, _, m)
+            | ActiveModal::RenameNotebookFolder { modal: m, .. }
             | ActiveModal::ConfigInput(_, m)
             | ActiveModal::ParamInput(_, m)
             | ActiveModal::RpcParam(_, m) => m.dialog_dimensions(area),
@@ -1523,6 +1547,7 @@ impl ActiveModal {
             ActiveModal::NoteEditor(m) => m.dialog_dimensions(area),
             ActiveModal::NoteMarkdownRef { help, .. } => help.dialog_dimensions(area),
             ActiveModal::ConfirmDeleteNote(_, _, m)
+            | ActiveModal::ConfirmDeleteNotebookFolder { modal: m, .. }
             | ActiveModal::ConfirmItem(_, m)
             | ActiveModal::ConfirmImportConfig(_, m)
             | ActiveModal::ConfirmInjectBlock { modal: m, .. } => m.dialog_dimensions(area),
@@ -4081,15 +4106,28 @@ fn main() -> Result<()> {
                         if let Some(new_title) = opt_val {
                             let trimmed = new_title.trim();
                             if !trimmed.is_empty() && trimmed != old_title.as_str() {
-                                if let Ok(mut nb) = load_notebook(filepath.as_str()) {
-                                    if rename_note(&mut nb, old_title.as_str(), trimmed) {
-                                        let _ = save_notebook_or_toast(
-                                            filepath.as_str(),
-                                            &nb,
+                                match load_notebook(filepath.as_str()) {
+                                    Ok(mut nb) => {
+                                        if rename_note(&mut nb, old_title.as_str(), trimmed)
+                                            && save_notebook_or_toast(
+                                                filepath.as_str(),
+                                                &nb,
+                                                &mut toast_rack,
+                                            )
+                                        {
+                                            let sub =
+                                                build_notebook_submenu(filepath.as_str(), &nb);
+                                            menu_view
+                                                .reload_current_notebook(sub.items, Some(trimmed));
+                                        }
+                                    }
+                                    Err(e) => {
+                                        push_error_toast(
                                             &mut toast_rack,
+                                            "Notebook Error",
+                                            format!("Failed to load notebook: {}", e),
+                                            6.0,
                                         );
-                                        let sub = build_notebook_submenu(filepath.as_str(), &nb);
-                                        menu_view.reload_current_notebook(sub.items, Some(trimmed));
                                     }
                                 }
                             }
@@ -4105,15 +4143,181 @@ fn main() -> Result<()> {
                     };
                     if let Some(choice) = confirmed {
                         if choice.is_yes() {
-                            if let Ok(mut nb) = load_notebook(filepath.as_str()) {
-                                if delete_note(&mut nb, note_title.as_str()) {
-                                    let _ = save_notebook_or_toast(
-                                        filepath.as_str(),
-                                        &nb,
+                            match load_notebook(filepath.as_str()) {
+                                Ok(mut nb) => {
+                                    if delete_note(&mut nb, note_title.as_str())
+                                        && save_notebook_or_toast(
+                                            filepath.as_str(),
+                                            &nb,
+                                            &mut toast_rack,
+                                        )
+                                    {
+                                        let sub = build_notebook_submenu(filepath.as_str(), &nb);
+                                        menu_view.reload_current_notebook(sub.items, None);
+                                    }
+                                }
+                                Err(e) => {
+                                    push_error_toast(
                                         &mut toast_rack,
+                                        "Notebook Error",
+                                        format!("Failed to load notebook: {}", e),
+                                        6.0,
                                     );
-                                    let sub = build_notebook_submenu(filepath.as_str(), &nb);
-                                    menu_view.reload_current_notebook(sub.items, None);
+                                }
+                            }
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::NewNotebookFolder {
+                    parent_dir,
+                    is_root,
+                    modal,
+                } => {
+                    let submitted = match ev {
+                        Event::Key(key) => modal.handle_key_with_modifiers(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Paste(text) => {
+                            modal.paste(text.as_str());
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(opt_val) = submitted {
+                        if let Some(folder_name) = opt_val {
+                            let trimmed = folder_name.trim();
+                            if !trimmed.is_empty() {
+                                match create_notebook_folder(Path::new(&parent_dir), trimmed) {
+                                    Ok(entry) => {
+                                        if *is_root {
+                                            if let Ok(sub) = build_notebooks_root_submenu(
+                                                Path::new(&parent_dir),
+                                                menu_view.current_level_title(),
+                                            ) {
+                                                menu_view.reload_current_notebook(
+                                                    sub.items,
+                                                    Some(&entry.title),
+                                                );
+                                            }
+                                        } else if let Ok(nb) = load_notebook(parent_dir.as_str()) {
+                                            let sub =
+                                                build_notebook_submenu(parent_dir.as_str(), &nb);
+                                            menu_view.reload_current_notebook(
+                                                sub.items,
+                                                Some(&entry.title),
+                                            );
+                                        }
+                                    }
+                                    Err(e) => {
+                                        push_error_toast(
+                                            &mut toast_rack,
+                                            "Notebook Error",
+                                            format!("Failed to create folder: {}", e),
+                                            6.0,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::RenameNotebookFolder {
+                    parent_dir,
+                    folder_path,
+                    old_title,
+                    is_root,
+                    modal,
+                } => {
+                    let submitted = match ev {
+                        Event::Key(key) => modal.handle_key_with_modifiers(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Paste(text) => {
+                            modal.paste(text.as_str());
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(opt_val) = submitted {
+                        if let Some(new_name) = opt_val {
+                            let trimmed = new_name.trim();
+                            if !trimmed.is_empty() && trimmed != old_title.as_str() {
+                                match rename_notebook_folder(
+                                    Path::new(&parent_dir),
+                                    Path::new(&folder_path),
+                                    trimmed,
+                                ) {
+                                    Ok(entry) => {
+                                        if *is_root {
+                                            if let Ok(sub) = build_notebooks_root_submenu(
+                                                Path::new(&parent_dir),
+                                                menu_view.current_level_title(),
+                                            ) {
+                                                menu_view.reload_current_notebook(
+                                                    sub.items,
+                                                    Some(&entry.title),
+                                                );
+                                            }
+                                        } else if let Ok(nb) = load_notebook(parent_dir.as_str()) {
+                                            let sub =
+                                                build_notebook_submenu(parent_dir.as_str(), &nb);
+                                            menu_view.reload_current_notebook(
+                                                sub.items,
+                                                Some(&entry.title),
+                                            );
+                                        }
+                                    }
+                                    Err(e) => {
+                                        push_error_toast(
+                                            &mut toast_rack,
+                                            "Notebook Error",
+                                            format!("Failed to rename folder: {}", e),
+                                            6.0,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::ConfirmDeleteNotebookFolder {
+                    parent_dir,
+                    folder_path,
+                    is_root,
+                    modal,
+                } => {
+                    let confirmed = match ev {
+                        Event::Key(key) => modal.handle_key(key.code),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => None,
+                    };
+                    if let Some(choice) = confirmed {
+                        if choice.is_yes() {
+                            match delete_notebook_folder(
+                                Path::new(&parent_dir),
+                                Path::new(&folder_path),
+                            ) {
+                                Ok(()) => {
+                                    if *is_root {
+                                        if let Ok(sub) = build_notebooks_root_submenu(
+                                            Path::new(&parent_dir),
+                                            menu_view.current_level_title(),
+                                        ) {
+                                            menu_view.reload_current_notebook(sub.items, None);
+                                        }
+                                    } else if let Ok(nb) = load_notebook(parent_dir.as_str()) {
+                                        let sub = build_notebook_submenu(parent_dir.as_str(), &nb);
+                                        menu_view.reload_current_notebook(sub.items, None);
+                                    }
+                                }
+                                Err(e) => {
+                                    push_error_toast(
+                                        &mut toast_rack,
+                                        "Notebook Error",
+                                        format!("Failed to delete folder: {}", e),
+                                        6.0,
+                                    );
                                 }
                             }
                         }
@@ -6454,36 +6658,83 @@ fn main() -> Result<()> {
                             ctx.screen_width = size.width as usize;
                             let raw_path = item.file.as_deref().or(item.action.as_deref());
                             let resolved = resolve_notebook_path(raw_path, &ctx);
-                            match load_notebook(&resolved) {
-                                Ok(nb) => {
-                                    let eff = TransitionEffect::parse(
-                                        config.settings.transition.as_deref(),
-                                    );
-                                    if eff != TransitionEffect::None
-                                        && eff != TransitionEffect::Instant
-                                    {
-                                        let _ =
-                                            guard.draw_with_transition_out(eff, trans_speed, |f| {
-                                                menu_view.render(f.area(), f.buffer_mut());
-                                            });
+                            if is_notebooks_root(&resolved, &ctx.notebooks_dir()) {
+                                let clean_title = bashmenu_tui::split_label_brackets(&item.label).0;
+                                let root_title = if clean_title.trim().is_empty() {
+                                    "Notebooks".to_string()
+                                } else {
+                                    clean_title.trim().to_string()
+                                };
+                                match build_notebooks_root_submenu(&resolved, &root_title) {
+                                    Ok(sub) => {
+                                        let eff = TransitionEffect::parse(
+                                            config.settings.transition.as_deref(),
+                                        );
+                                        if eff != TransitionEffect::None
+                                            && eff != TransitionEffect::Instant
+                                        {
+                                            let _ = guard.draw_with_transition_out(
+                                                eff,
+                                                trans_speed,
+                                                |f| {
+                                                    menu_view.render(f.area(), f.buffer_mut());
+                                                },
+                                            );
+                                        }
+                                        menu_view.push_notebooks_root(
+                                            sub.title,
+                                            sub.items,
+                                            resolved.to_string_lossy().to_string(),
+                                        );
                                     }
-                                    let sub =
-                                        build_notebook_submenu(&resolved.to_string_lossy(), &nb);
-                                    menu_view.push_notebook(
-                                        sub.title,
-                                        sub.items,
-                                        resolved.to_string_lossy().to_string(),
-                                    );
+                                    Err(e) => {
+                                        active_modal = ActiveModal::Help(HelpModal::new(
+                                            "Notebook Error",
+                                            &format!(
+                                                "Failed to scan notebooks root '{}':\n\n{}",
+                                                resolved.display(),
+                                                e
+                                            ),
+                                        ));
+                                    }
                                 }
-                                Err(e) => {
-                                    active_modal = ActiveModal::Help(HelpModal::new(
-                                        "Notebook Error",
-                                        &format!(
-                                            "Failed to load notebook '{}':\n\n{}",
-                                            resolved.display(),
-                                            e
-                                        ),
-                                    ));
+                            } else {
+                                match load_notebook(&resolved) {
+                                    Ok(nb) => {
+                                        let eff = TransitionEffect::parse(
+                                            config.settings.transition.as_deref(),
+                                        );
+                                        if eff != TransitionEffect::None
+                                            && eff != TransitionEffect::Instant
+                                        {
+                                            let _ = guard.draw_with_transition_out(
+                                                eff,
+                                                trans_speed,
+                                                |f| {
+                                                    menu_view.render(f.area(), f.buffer_mut());
+                                                },
+                                            );
+                                        }
+                                        let sub = build_notebook_submenu(
+                                            &resolved.to_string_lossy(),
+                                            &nb,
+                                        );
+                                        menu_view.push_notebook(
+                                            sub.title,
+                                            sub.items,
+                                            resolved.to_string_lossy().to_string(),
+                                        );
+                                    }
+                                    Err(e) => {
+                                        active_modal = ActiveModal::Help(HelpModal::new(
+                                            "Notebook Error",
+                                            &format!(
+                                                "Failed to load notebook '{}':\n\n{}",
+                                                resolved.display(),
+                                                e
+                                            ),
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -6515,6 +6766,25 @@ fn main() -> Result<()> {
                                 InputModal::new(&title, &prompt, ""),
                             );
                         }
+                        MenuAction::NewNotebookFolder(parent_dir) => {
+                            let is_root = menu_view.is_current_notebooks_root();
+                            let (title, prompt) = if is_root {
+                                (
+                                    bashmenu_core::t!("bashmenu.new_notebook_title"),
+                                    bashmenu_core::t!("bashmenu.new_notebook_prompt"),
+                                )
+                            } else {
+                                (
+                                    bashmenu_core::t!("bashmenu.new_folder_title"),
+                                    bashmenu_core::t!("bashmenu.new_folder_prompt"),
+                                )
+                            };
+                            active_modal = ActiveModal::NewNotebookFolder {
+                                parent_dir,
+                                is_root,
+                                modal: InputModal::new(&title, &prompt, ""),
+                            };
+                        }
                         MenuAction::RenameNote(old_title) => {
                             if let Some(filepath) = menu_view.current_notebook_file() {
                                 let title = bashmenu_core::t!("bashmenu.rename_note_title");
@@ -6524,6 +6794,32 @@ fn main() -> Result<()> {
                                     old_title.clone(),
                                     InputModal::new(&title, &prompt, &old_title),
                                 );
+                            }
+                        }
+                        MenuAction::RenameNotebookFolder {
+                            folder_path,
+                            current_title,
+                        } => {
+                            if let Some(parent_dir) = menu_view.current_notebook_file() {
+                                let is_root = menu_view.is_current_notebooks_root();
+                                let (title, prompt) = if is_root {
+                                    (
+                                        bashmenu_core::t!("bashmenu.rename_notebook_title"),
+                                        bashmenu_core::t!("bashmenu.rename_notebook_prompt"),
+                                    )
+                                } else {
+                                    (
+                                        bashmenu_core::t!("bashmenu.rename_folder_title"),
+                                        bashmenu_core::t!("bashmenu.rename_folder_prompt"),
+                                    )
+                                };
+                                active_modal = ActiveModal::RenameNotebookFolder {
+                                    parent_dir: parent_dir.to_string(),
+                                    folder_path,
+                                    old_title: current_title.clone(),
+                                    is_root,
+                                    modal: InputModal::new(&title, &prompt, &current_title),
+                                };
                             }
                         }
                         MenuAction::DeleteNote(note_title) => {
@@ -6538,6 +6834,42 @@ fn main() -> Result<()> {
                                     note_title.clone(),
                                     ConfirmModal::new(&title, msg),
                                 );
+                            }
+                        }
+                        MenuAction::DeleteNotebookFolder {
+                            folder_path,
+                            title: folder_title,
+                        } => {
+                            if let Some(parent_dir) = menu_view.current_notebook_file() {
+                                let is_root = menu_view.is_current_notebooks_root();
+                                let (notes_cnt, folders_cnt) =
+                                    count_notebook_folder_contents(Path::new(&folder_path));
+                                let notes_s = notes_cnt.to_string();
+                                let folders_s = folders_cnt.to_string();
+                                let modal_title = if is_root {
+                                    bashmenu_core::t!("bashmenu.delete_notebook_title")
+                                } else {
+                                    bashmenu_core::t!("bashmenu.delete_folder_title")
+                                };
+                                let msg = if notes_cnt == 0 && folders_cnt == 0 {
+                                    bashmenu_core::t!(
+                                        "bashmenu.delete_folder_confirm_empty",
+                                        title => &folder_title
+                                    )
+                                } else {
+                                    bashmenu_core::t!(
+                                        "bashmenu.delete_folder_confirm_contents",
+                                        title => &folder_title,
+                                        notes => &notes_s,
+                                        folders => &folders_s
+                                    )
+                                };
+                                active_modal = ActiveModal::ConfirmDeleteNotebookFolder {
+                                    parent_dir: parent_dir.to_string(),
+                                    folder_path,
+                                    is_root,
+                                    modal: ConfirmModal::new(&modal_title, msg),
+                                };
                             }
                         }
                         MenuAction::ToggleHelpGutter => {
@@ -7605,13 +7937,15 @@ fn render_active_modal_into(
         ActiveModal::NoteMarkdownRef { help, .. } => {
             help.render(area, modal_styles, buf);
         }
-        ActiveModal::NewNoteTitle(_, modal) => {
+        ActiveModal::NewNoteTitle(_, modal) | ActiveModal::NewNotebookFolder { modal, .. } => {
             modal.render(area, modal_styles, buf);
         }
-        ActiveModal::RenameNoteTitle(_, _, modal) => {
+        ActiveModal::RenameNoteTitle(_, _, modal)
+        | ActiveModal::RenameNotebookFolder { modal, .. } => {
             modal.render(area, modal_styles, buf);
         }
-        ActiveModal::ConfirmDeleteNote(_, _, modal) => {
+        ActiveModal::ConfirmDeleteNote(_, _, modal)
+        | ActiveModal::ConfirmDeleteNotebookFolder { modal, .. } => {
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::ConfirmItem(_, modal) => {

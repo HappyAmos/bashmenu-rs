@@ -1300,7 +1300,91 @@ fn validate_locale_file(path: &Path) -> bool {
     passed
 }
 
-/// Validates a folder-based Markdown notebook directory (`.notebook.yml` + `*.md`).
+/// Validates a single folder-based Markdown notebook directory (and recurses
+/// into any nested subfolders, skipping hidden dotfiles and `attachments/`).
+fn validate_notebook_dir_recursive(
+    path: &Path,
+    prefix: &str,
+    seen_ids: &mut HashSet<String>,
+    errors: &mut Vec<String>,
+    total_notes: &mut usize,
+    total_folders: &mut usize,
+) {
+    let nb = match load_notebook(path) {
+        Ok(n) => n,
+        Err(e) => {
+            let loc = if prefix.is_empty() {
+                path.display().to_string()
+            } else {
+                prefix.to_string()
+            };
+            errors.push(format!("'{}': malformed notebook ({})", loc, e));
+            return;
+        }
+    };
+
+    if nb.meta.title.trim().is_empty() {
+        let meta_loc = if prefix.is_empty() {
+            ".notebook.yml".to_string()
+        } else {
+            format!("{}/.notebook.yml", prefix)
+        };
+        errors.push(format!("'{}': 'title' cannot be empty", meta_loc));
+    }
+    let mut seen_live_titles = HashSet::new();
+    for (idx, note) in nb.notes.iter().enumerate() {
+        let label = note.filename.as_deref().unwrap_or("note");
+        let loc = if prefix.is_empty() {
+            label.to_string()
+        } else {
+            format!("{}/{}", prefix, label)
+        };
+        if let Some(ref fm_err) = note.frontmatter_error {
+            errors.push(format!("'{}': {}", loc, fm_err));
+        }
+        if note.title.trim().is_empty() {
+            errors.push(format!("'{}' (#{}): note title cannot be empty", loc, idx));
+        } else if note.deleted_at.is_none() && !seen_live_titles.insert(note.title.clone()) {
+            errors.push(format!(
+                "'{}': duplicate live note title '{}'",
+                loc, note.title
+            ));
+        }
+        if let Some(ref id) = note.id {
+            if !seen_ids.insert(id.clone()) {
+                errors.push(format!("'{}': duplicate note id '{}'", loc, id));
+            }
+        }
+    }
+    *total_notes += get_notes(&nb).len();
+    *total_folders += 1;
+
+    if let Ok(subfolders) = bashmenu_core::list_notebook_subfolders(path) {
+        for sf in subfolders {
+            if let Ok(meta) = fs::symlink_metadata(&sf.path) {
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+            }
+            let child_prefix = if prefix.is_empty() {
+                sf.dir_name.clone()
+            } else {
+                format!("{}/{}", prefix, sf.dir_name)
+            };
+            validate_notebook_dir_recursive(
+                &sf.path,
+                &child_prefix,
+                seen_ids,
+                errors,
+                total_notes,
+                total_folders,
+            );
+        }
+    }
+}
+
+/// Validates a folder-based Markdown notebook directory (or notebooks root
+/// directory containing notebook subfolders) recursively.
 fn validate_notebook_file(path: &Path) -> bool {
     println!("Validating notebook directory {}...", path.display());
     if !path.is_dir() {
@@ -1310,43 +1394,55 @@ fn validate_notebook_file(path: &Path) -> bool {
         );
         return false;
     }
-    let nb = match load_notebook(path) {
-        Ok(n) => n,
-        Err(e) => {
-            println!("\n[ERROR] Notebook is Malformed: {}", e);
-            return false;
-        }
-    };
 
-    let mut errors = Vec::new();
-    if nb.meta.title.trim().is_empty() {
-        errors.push("'.notebook.yml': 'title' cannot be empty".to_string());
-    }
+    let has_meta = path.join(bashmenu_core::NOTEBOOK_META_FILE).is_file();
+    let subfolders = bashmenu_core::list_notebook_subfolders(path).unwrap_or_default();
+    let has_top_md = fs::read_dir(path)
+        .ok()
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                let p = e.path();
+                p.is_file()
+                    && e.file_name()
+                        .to_str()
+                        .map(|n| !n.starts_with('.') && n.to_ascii_lowercase().ends_with(".md"))
+                        .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+
     let mut seen_ids = HashSet::new();
-    let mut seen_live_titles = HashSet::new();
-    for (idx, note) in nb.notes.iter().enumerate() {
-        let label = note.filename.as_deref().unwrap_or("note");
-        if let Some(ref fm_err) = note.frontmatter_error {
-            errors.push(format!("'{}': {}", label, fm_err));
-        }
-        if note.title.trim().is_empty() {
-            errors.push(format!(
-                "'{}' (#{}): note title cannot be empty",
-                label, idx
-            ));
-        } else if note.deleted_at.is_none() && !seen_live_titles.insert(note.title.clone()) {
-            errors.push(format!(
-                "'{}': duplicate live note title '{}'",
-                label, note.title
-            ));
-        }
-        if let Some(ref id) = note.id {
-            if !seen_ids.insert(id.clone()) {
-                errors.push(format!("'{}': duplicate note id '{}'", label, id));
+    let mut errors = Vec::new();
+    let mut total_notes = 0usize;
+    let mut total_folders = 0usize;
+
+    if !has_meta && !has_top_md && !subfolders.is_empty() {
+        // Notebooks root directory (e.g. defaults/notebooks or ~/.config/bashmenu/notebooks)
+        for sf in &subfolders {
+            if let Ok(meta) = fs::symlink_metadata(&sf.path) {
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
             }
+            validate_notebook_dir_recursive(
+                &sf.path,
+                &sf.dir_name,
+                &mut seen_ids,
+                &mut errors,
+                &mut total_notes,
+                &mut total_folders,
+            );
         }
+    } else {
+        validate_notebook_dir_recursive(
+            path,
+            "",
+            &mut seen_ids,
+            &mut errors,
+            &mut total_notes,
+            &mut total_folders,
+        );
     }
-    let live_count = get_notes(&nb).len();
 
     if !errors.is_empty() {
         println!(
@@ -1360,8 +1456,8 @@ fn validate_notebook_file(path: &Path) -> bool {
     }
 
     println!(
-        "SUCCESS: Notebook is valid ({} note(s), title: '{}')!",
-        live_count, nb.meta.title
+        "SUCCESS: Notebook is valid ({} note(s) across {} folder(s))!",
+        total_notes, total_folders
     );
     true
 }
@@ -1692,8 +1788,10 @@ items:
         .unwrap();
         assert!(!validate_menu_file(&bad_mnu));
 
-        let good_nb = dir.join("Notes");
-        fs::create_dir_all(&good_nb).unwrap();
+        let nb_root = dir.join("notebooks");
+        let good_nb = nb_root.join("Notes");
+        let nested_sub = good_nb.join("Work");
+        fs::create_dir_all(&nested_sub).unwrap();
         fs::write(
             good_nb.join(".notebook.yml"),
             "title: Notes\nformat: markdown\nsort: alpha\n",
@@ -1704,7 +1802,20 @@ items:
             "---\nid: 11111111-1111-4111-8111-111111111111\ntitle: Hi\ncreated: 2026-01-01T00:00:00Z\nmodified: 2026-01-01T00:00:00Z\n---\n\nhello\n",
         )
         .unwrap();
+        fs::write(
+            nested_sub.join("sub.md"),
+            "---\nid: 22222222-2222-4222-8222-222222222222\ntitle: Sub\ncreated: 2026-01-01T00:00:00Z\nmodified: 2026-01-01T00:00:00Z\n---\n\nnested\n",
+        )
+        .unwrap();
         assert!(validate_notebook_file(&good_nb));
+        assert!(validate_notebook_file(&nb_root));
+        // Malformed frontmatter in nested subfolder must fail recursive validation
+        fs::write(
+            nested_sub.join("broken.md"),
+            "---\ntitle: [unclosed\n---\nbody\n",
+        )
+        .unwrap();
+        assert!(!validate_notebook_file(&nb_root));
 
         let bad_cheat = dir.join("bad_cheat.yml");
         fs::write(&bad_cheat, "dir: \"\"\n").unwrap();

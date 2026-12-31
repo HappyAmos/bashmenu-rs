@@ -74,12 +74,16 @@ bashmenu-rs/
   (`normalize_key_spec`), chord validation, and header comment preservation
   (`SHORTCUTS_HEADER`).
 - **`notebook.rs`**: Folder-based Markdown notebook engine (`Notebook`,
-  `NotebookMeta`, `NoteItem`) storing optional `.notebook.yml` metadata,
-  individual `*.md` notes with YAML frontmatter (`id`, `title`, `created`,
-  `modified`, `tags`, `icon`, `deleted_at`, plus preserved foreign keys),
-  zero-touch drop-in `.md` files (adopted on save), per-note
-  `attachments/<slug>/` folders with traversal/symlink guards and rename/delete
-  sync, atomic writes, dotfile swap files (`.<slug>.md.swp`), and
+  `NotebookMeta`, `NoteItem`, `NotebookFolderEntry`) supporting Notebooks Root
+  auto-discovery (`{notebooks_dir}`), nested subfolders (pinned above notes;
+  dotfiles and `attachments/` skipped/reserved), symlink-safe folder CRUD
+  (`create_notebook_folder`, `rename_notebook_folder`,
+  `delete_notebook_folder`, `count_notebook_folder_contents`), optional
+  `.notebook.yml` metadata, individual `*.md` notes with YAML frontmatter
+  (`id`, `title`, `created`, `modified`, `tags`, `icon`, `deleted_at`, plus
+  preserved foreign keys), zero-touch drop-in `.md` files (adopted on save),
+  per-note `attachments/<slug>/` folders with traversal/symlink guards and
+  rename/delete sync, atomic writes, dotfile swap files (`.<slug>.md.swp`), and
   non-conflicting 3-way line merges (`merge_note_content`) with conflict
   markers.
 - **`spinner.rs`**: Houses `SpinnerStyle` (9 monochrome styles: `braille`,
@@ -327,9 +331,10 @@ bashmenu-rs/
   restoration) without depending on `ratatui`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
   `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, folder-based Markdown
-  notebooks (such as `defaults/notebooks/Notes/`), `cheat.yml`, locale tables
-  (`-l`), all 22 app and modal HTML layouts (`-H`), and `[IMH]` documents
-  (`-i`/`--imh`, `--no-lint-scripts`, `--allow-perl-check`).
+  notebooks and notebooks roots (recursively validating `defaults/notebooks`
+  with global UUID uniqueness), `cheat.yml`, locale tables (`-l`), all 22 app
+  and modal HTML layouts (`-H`), and `[IMH]` documents (`-i`/`--imh`,
+  `--no-lint-scripts`, `--allow-perl-check`).
 
 ---
 

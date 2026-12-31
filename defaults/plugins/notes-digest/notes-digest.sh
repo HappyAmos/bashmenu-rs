@@ -109,25 +109,42 @@ if [ ! -d "$NOTES_DIR" ] || [ ! -r "$NOTES_DIR" ]; then
     exit 0
 fi
 
-# Collect visible *.md files case-insensitively without duplicates on case-insensitive FS
+# Recursively collect visible *.md files case-insensitively without duplicates,
+# skipping hidden dot-entries, reserved attachments/ folders, and directory symlinks.
 MD_FILES=()
+collect_md_files() {
+    local dir="$1"
+    local f base
+    for f in "$dir"/*; do
+        [ -e "$f" ] || continue
+        base=$(basename -- "$f")
+        case "$base" in
+            .*) continue ;;
+        esac
+        if [ -d "$f" ]; then
+            [ -L "$f" ] && continue
+            case "$base" in
+                [Aa][Tt][Tt][Aa][Cc][Hh][Mm][Ee][Nn][Tt][Ss]) continue ;;
+            esac
+            [ -r "$f" ] && [ -x "$f" ] && collect_md_files "$f"
+            continue
+        fi
+        case "$base" in
+            *.[Mm][Dd]) ;;
+            *) continue ;;
+        esac
+        if [ ! -f "$f" ] || [ ! -r "$f" ]; then
+            continue
+        fi
+        case "$f" in
+            /*) MD_FILES+=("$f") ;;
+            -*|*=*) MD_FILES+=("./$f") ;;
+            *) MD_FILES+=("$f") ;;
+        esac
+    done
+}
 shopt -s nullglob
-for f in "$NOTES_DIR"/*; do
-    base=$(basename -- "$f")
-    case "$base" in
-        .*) continue ;;
-        *.[Mm][Dd]) ;;
-        *) continue ;;
-    esac
-    if [ ! -f "$f" ] || [ ! -r "$f" ]; then
-        continue
-    fi
-    case "$f" in
-        /*) MD_FILES+=("$f") ;;
-        -*|*=*) MD_FILES+=("./$f") ;;
-        *) MD_FILES+=("$f") ;;
-    esac
-done
+collect_md_files "$NOTES_DIR"
 shopt -u nullglob
 
 if [ "${#MD_FILES[@]}" -eq 0 ]; then

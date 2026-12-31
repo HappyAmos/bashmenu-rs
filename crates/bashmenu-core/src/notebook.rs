@@ -1343,20 +1343,478 @@ pub fn delete_note(nb: &mut Notebook, title: &str) -> bool {
     true
 }
 
-/// Constructs a dynamic submenu from a loaded notebook.
+/// A discovered notebook or subfolder entry inside a notebooks root or notebook directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotebookFolderEntry {
+    /// Display title (from `.notebook.yml` `title` if present, otherwise directory name).
+    pub title: String,
+    /// Directory basename on disk (e.g. `"Notes"`).
+    pub dir_name: String,
+    /// Full path to the subfolder.
+    pub path: PathBuf,
+}
+
+/// Returns `true` if `dir` refers to the configured notebooks root directory
+/// (e.g. `~/.config/bashmenu/notebooks/`), where only notebook subfolders live.
+pub fn is_notebooks_root(dir: &Path, notebooks_root: &Path) -> bool {
+    if dir == notebooks_root {
+        return true;
+    }
+    if let (Ok(c_dir), Ok(c_root)) = (fs::canonicalize(dir), fs::canonicalize(notebooks_root)) {
+        return c_dir == c_root;
+    }
+    false
+}
+
+/// Returns `true` if a directory name is reserved or unsafe for notebook subfolders
+/// (hidden dotfiles, `.`, `..`, `attachments`, or containing path separators/control chars).
+pub fn is_reserved_subfolder_name(name: &str) -> bool {
+    name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || name.eq_ignore_ascii_case(ATTACHMENTS_DIR_NAME)
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+        || name.chars().any(char::is_control)
+}
+
+/// Validates and trims a proposed notebook or subfolder name.
+pub fn validate_notebook_folder_name(name: &str) -> Result<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(BashMenuError::Io {
+            path: PathBuf::from(name),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Folder name cannot be empty",
+            ),
+        });
+    }
+    if is_reserved_subfolder_name(trimmed) {
+        return Err(BashMenuError::Io {
+            path: PathBuf::from(trimmed),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Invalid or reserved folder name '{trimmed}'"),
+            ),
+        });
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Lists direct notebook subfolders inside `dir`, skipping hidden dotfiles and
+/// the reserved `attachments/` directory.
+///
+/// Subfolders are sorted with `#`-pinned titles first, then case-insensitive
+/// ASCII alphabetical order (matching note sorting).
+pub fn list_notebook_subfolders(dir: &Path) -> Result<Vec<NotebookFolderEntry>> {
+    if !dir.exists() || !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let entries = fs::read_dir(dir).map_err(|source| BashMenuError::Io {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+
+    let mut folders = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| BashMenuError::Io {
+            path: dir.to_path_buf(),
+            source,
+        })?;
+        let fname_os = entry.file_name();
+        let Some(dir_name) = fname_os.to_str() else {
+            continue;
+        };
+        if is_reserved_subfolder_name(dir_name) {
+            continue;
+        }
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+
+        let meta_path = path.join(NOTEBOOK_META_FILE);
+        let title = if meta_path.is_file() {
+            fs::read_to_string(&meta_path)
+                .ok()
+                .and_then(|raw| serde_saphyr::from_str::<NotebookMeta>(&raw).ok())
+                .map(|m| m.title.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| dir_name.to_string())
+        } else {
+            dir_name.to_string()
+        };
+
+        folders.push(NotebookFolderEntry {
+            title,
+            dir_name: dir_name.to_string(),
+            path,
+        });
+    }
+
+    folders.sort_by(|a, b| {
+        let a_pin = a.title.starts_with('#');
+        let b_pin = b.title.starts_with('#');
+        match (a_pin, b_pin) {
+            (true, false) => return std::cmp::Ordering::Less,
+            (false, true) => return std::cmp::Ordering::Greater,
+            _ => {}
+        }
+        cmp_titles_alpha(&a.title, &b.title).then_with(|| a.dir_name.cmp(&b.dir_name))
+    });
+
+    Ok(folders)
+}
+
+/// Creates a new notebook or subfolder under `parent_dir` with a `.notebook.yml`
+/// metadata file.
+pub fn create_notebook_folder(parent_dir: &Path, name: &str) -> Result<NotebookFolderEntry> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
+    let clean_name = validate_notebook_folder_name(name)?;
+    fs::create_dir_all(parent_dir).map_err(|source| BashMenuError::Io {
+        path: parent_dir.to_path_buf(),
+        source,
+    })?;
+
+    // Reject duplicate folder name or display title (case-insensitive)
+    let existing = list_notebook_subfolders(parent_dir)?;
+    if existing.iter().any(|e| {
+        e.dir_name.eq_ignore_ascii_case(&clean_name) || e.title.eq_ignore_ascii_case(&clean_name)
+    }) {
+        return Err(BashMenuError::Io {
+            path: parent_dir.join(&clean_name),
+            source: std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("A notebook or folder named '{clean_name}' already exists"),
+            ),
+        });
+    }
+
+    let target = parent_dir.join(&clean_name);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err(BashMenuError::Io {
+            path: target,
+            source: std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("Path '{clean_name}' already exists"),
+            ),
+        });
+    }
+
+    fs::create_dir(&target).map_err(|source| BashMenuError::Io {
+        path: target.clone(),
+        source,
+    })?;
+
+    let meta = NotebookMeta {
+        title: clean_name.clone(),
+        format: default_format(),
+        sort: NotebookSort::Alpha,
+        extra: BTreeMap::new(),
+    };
+    let yaml = serde_saphyr::to_string(&meta)?;
+    atomic_write_file(&target.join(NOTEBOOK_META_FILE), &yaml)?;
+
+    Ok(NotebookFolderEntry {
+        title: clean_name.clone(),
+        dir_name: clean_name,
+        path: target,
+    })
+}
+
+/// Verifies that `folder_path` is a direct child of `parent_dir` and not reserved.
+fn ensure_direct_child_folder(parent_dir: &Path, folder_path: &Path) -> Result<()> {
+    let fname = folder_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    if is_reserved_subfolder_name(fname) {
+        return Err(BashMenuError::Io {
+            path: folder_path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Refusing to modify reserved folder '{fname}'"),
+            ),
+        });
+    }
+    let Some(actual_parent) = folder_path.parent() else {
+        return Err(BashMenuError::Io {
+            path: folder_path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Folder path has no parent directory",
+            ),
+        });
+    };
+    let c_expected = fs::canonicalize(parent_dir).map_err(|source| BashMenuError::Io {
+        path: parent_dir.to_path_buf(),
+        source,
+    })?;
+    let c_actual = fs::canonicalize(actual_parent).map_err(|source| BashMenuError::Io {
+        path: actual_parent.to_path_buf(),
+        source,
+    })?;
+    if c_expected != c_actual {
+        return Err(BashMenuError::Io {
+            path: folder_path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Target folder is not a direct child of the active directory",
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Renames a notebook or subfolder under `parent_dir`, updating its directory
+/// name and `.notebook.yml` `title`.
+pub fn rename_notebook_folder(
+    parent_dir: &Path,
+    folder_path: &Path,
+    new_name: &str,
+) -> Result<NotebookFolderEntry> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
+    let clean_name = validate_notebook_folder_name(new_name)?;
+    ensure_direct_child_folder(parent_dir, folder_path)?;
+
+    let existing = list_notebook_subfolders(parent_dir)?;
+    let old_dir_name = folder_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    if existing.iter().any(|e| {
+        e.dir_name != old_dir_name
+            && (e.dir_name.eq_ignore_ascii_case(&clean_name)
+                || e.title.eq_ignore_ascii_case(&clean_name))
+    }) {
+        return Err(BashMenuError::Io {
+            path: parent_dir.join(&clean_name),
+            source: std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("A notebook or folder named '{clean_name}' already exists"),
+            ),
+        });
+    }
+
+    let is_symlink = fs::symlink_metadata(folder_path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    let new_path = parent_dir.join(&clean_name);
+    if new_path != folder_path {
+        if fs::symlink_metadata(&new_path).is_ok()
+            && !old_dir_name.eq_ignore_ascii_case(&clean_name)
+        {
+            return Err(BashMenuError::Io {
+                path: new_path,
+                source: std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("Cannot rename over existing '{clean_name}'"),
+                ),
+            });
+        }
+        fs::rename(folder_path, &new_path).map_err(|source| BashMenuError::Io {
+            path: new_path.clone(),
+            source,
+        })?;
+    }
+
+    // Never write `.notebook.yml` through a symlink into an external target directory
+    if !is_symlink {
+        let meta_path = new_path.join(NOTEBOOK_META_FILE);
+        let mut meta = if meta_path.is_file() {
+            fs::read_to_string(&meta_path)
+                .ok()
+                .and_then(|raw| serde_saphyr::from_str::<NotebookMeta>(&raw).ok())
+                .unwrap_or_else(|| NotebookMeta {
+                    title: clean_name.clone(),
+                    format: default_format(),
+                    sort: NotebookSort::Alpha,
+                    extra: BTreeMap::new(),
+                })
+        } else {
+            NotebookMeta {
+                title: clean_name.clone(),
+                format: default_format(),
+                sort: NotebookSort::Alpha,
+                extra: BTreeMap::new(),
+            }
+        };
+        meta.title = clean_name.clone();
+        let yaml = serde_saphyr::to_string(&meta)?;
+        atomic_write_file(&meta_path, &yaml)?;
+    }
+
+    Ok(NotebookFolderEntry {
+        title: clean_name.clone(),
+        dir_name: clean_name,
+        path: new_path,
+    })
+}
+
+/// Deletes a notebook or subfolder under `parent_dir`.
+///
+/// If `folder_path` is a symlink, removes only the symlink without following it.
+/// Otherwise removes the directory tree recursively.
+pub fn delete_notebook_folder(parent_dir: &Path, folder_path: &Path) -> Result<()> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
+    ensure_direct_child_folder(parent_dir, folder_path)?;
+
+    let meta = fs::symlink_metadata(folder_path).map_err(|source| BashMenuError::Io {
+        path: folder_path.to_path_buf(),
+        source,
+    })?;
+    if meta.file_type().is_symlink() {
+        fs::remove_file(folder_path).map_err(|source| BashMenuError::Io {
+            path: folder_path.to_path_buf(),
+            source,
+        })?;
+    } else if meta.is_dir() {
+        fs::remove_dir_all(folder_path).map_err(|source| BashMenuError::Io {
+            path: folder_path.to_path_buf(),
+            source,
+        })?;
+    } else {
+        return Err(BashMenuError::Io {
+            path: folder_path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Target path is not a notebook folder",
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Recursively counts `(note_count, subfolder_count)` inside `folder_path`
+/// without following directory symlinks (skipping dotfiles and `attachments/`).
+///
+/// Returns `(0, 0)` if `folder_path` itself is a symlink (since deleting a
+/// symlinked folder only removes the symlink, not its target's contents).
+pub fn count_notebook_folder_contents(folder_path: &Path) -> (usize, usize) {
+    if fs::symlink_metadata(folder_path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return (0, 0);
+    }
+    fn walk(dir: &Path, notes: &mut usize, folders: &mut usize) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let fname_os = entry.file_name();
+            let Some(name) = fname_os.to_str() else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                if name.eq_ignore_ascii_case(ATTACHMENTS_DIR_NAME) {
+                    continue;
+                }
+                *folders += 1;
+                walk(&path, notes, folders);
+            } else if meta.is_file() && name.to_ascii_lowercase().ends_with(".md") {
+                *notes += 1;
+            }
+        }
+    }
+
+    let mut notes = 0;
+    let mut folders = 0;
+    walk(folder_path, &mut notes, &mut folders);
+    (notes, folders)
+}
+
+/// Constructs a dynamic submenu for the root notebooks directory, listing only
+/// notebook subfolders (no loose notes are shown in the root).
+pub fn build_notebooks_root_submenu(root_dir: &Path, title: &str) -> Result<Submenu> {
+    let mut items = vec![MenuItem::divider()];
+    let root_str = root_dir.to_string_lossy().to_string();
+    let subfolders = list_notebook_subfolders(root_dir)?;
+
+    if subfolders.is_empty() {
+        items.push(MenuItem {
+            label: "(No notebooks yet — press [INS] to create)".to_string(),
+            r#type: MenuItemType::NotebookEmpty,
+            file: Some(root_str),
+            icon: Some("    ".to_string()),
+            ..Default::default()
+        });
+    } else {
+        for sf in subfolders {
+            let path_str = sf.path.to_string_lossy().to_string();
+            items.push(MenuItem {
+                label: sf.title,
+                icon: Some("{nf:󰠮:#f039e}".to_string()),
+                r#type: MenuItemType::Notebook,
+                file: Some(path_str.clone()),
+                action: Some(path_str),
+                ..Default::default()
+            });
+        }
+    }
+
+    items.push(MenuItem::divider());
+    items.push(MenuItem {
+        label: "Back".to_string(),
+        icon: Some("{nf:󰁮:#f048}".to_string()),
+        r#type: MenuItemType::Back,
+        ..Default::default()
+    });
+
+    Ok(Submenu {
+        title: title.to_string(),
+        items,
+    })
+}
+
+/// Constructs a dynamic submenu from a loaded notebook, pinning subfolders
+/// above notes.
 pub fn build_notebook_submenu(notebook_path: &str, nb: &Notebook) -> Submenu {
     let mut items = vec![MenuItem::divider()];
 
+    let subfolders = list_notebook_subfolders(Path::new(notebook_path)).unwrap_or_default();
     let notes = get_notes(nb);
-    if notes.is_empty() {
+
+    if subfolders.is_empty() && notes.is_empty() {
         items.push(MenuItem {
-            label: "(No notes yet — press [N] to create)".to_string(),
+            label: "(No notes yet — press [INS] to create)".to_string(),
             r#type: MenuItemType::NotebookEmpty,
             file: Some(notebook_path.to_string()),
             icon: Some("    ".to_string()),
             ..Default::default()
         });
     } else {
+        for sf in subfolders {
+            let path_str = sf.path.to_string_lossy().to_string();
+            items.push(MenuItem {
+                label: sf.title,
+                icon: Some("{nf:󰉋:#e0af68}".to_string()),
+                r#type: MenuItemType::Notebook,
+                file: Some(path_str.clone()),
+                action: Some(path_str),
+                ..Default::default()
+            });
+        }
         for note in notes {
             let note_icon = note.icon.unwrap_or_else(|| "{nf:󰎞:#f039e}".to_string());
             items.push(MenuItem {
@@ -1983,5 +2441,121 @@ mod tests {
 
         let _ = fs::remove_dir_all(&nb_dir);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn test_notebooks_root_subfolders_crud_and_pinning() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = unique_tmp_dir("nb_root");
+        fs::create_dir_all(&root).unwrap();
+
+        // Loose .md file in root must be ignored by root submenu
+        fs::write(root.join("stray.md"), "# Stray\n").unwrap();
+        // Hidden folder and reserved attachments folder must be skipped
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::create_dir_all(root.join("attachments")).unwrap();
+
+        // Reserved/invalid names rejected
+        assert!(create_notebook_folder(&root, "").is_err());
+        assert!(create_notebook_folder(&root, ".secret").is_err());
+        assert!(create_notebook_folder(&root, "attachments").is_err());
+        assert!(create_notebook_folder(&root, "Attachments").is_err());
+        assert!(create_notebook_folder(&root, "a/b").is_err());
+        assert!(create_notebook_folder(&root, "..").is_err());
+
+        // Create notebooks (including a pinned one)
+        let work = create_notebook_folder(&root, "Work").unwrap();
+        let personal = create_notebook_folder(&root, "Personal").unwrap();
+        let pinned = create_notebook_folder(&root, "# Inbox").unwrap();
+        assert!(work.path.join(NOTEBOOK_META_FILE).is_file());
+        // Duplicate rejected (case-insensitive)
+        assert!(create_notebook_folder(&root, "work").is_err());
+
+        assert!(is_notebooks_root(&root, &root));
+        assert!(!is_notebooks_root(&work.path, &root));
+
+        let root_sub = build_notebooks_root_submenu(&root, "Notes").unwrap();
+        let nb_labels: Vec<&str> = root_sub
+            .items
+            .iter()
+            .filter(|i| i.r#type == MenuItemType::Notebook)
+            .map(|i| i.label.as_str())
+            .collect();
+        assert_eq!(nb_labels, vec!["# Inbox", "Personal", "Work"]);
+        assert!(
+            !root_sub
+                .items
+                .iter()
+                .any(|i| i.r#type == MenuItemType::NotebookNote),
+            "Root notebooks view must never list loose notes"
+        );
+
+        // Nested subfolder + note inside Work: subfolders must be pinned above notes
+        let sub_proj = create_notebook_folder(&work.path, "Projects").unwrap();
+        fs::write(sub_proj.path.join("alpha.md"), "# Alpha\n").unwrap();
+        fs::write(work.path.join("aaa-note.md"), "# AAA Note\n").unwrap();
+
+        let (note_cnt, folder_cnt) = count_notebook_folder_contents(&work.path);
+        assert_eq!(note_cnt, 2);
+        assert_eq!(folder_cnt, 1);
+
+        let nb = load_notebook(&work.path).unwrap();
+        let sub = build_notebook_submenu(&work.path.to_string_lossy(), &nb);
+        let content_items: Vec<(&str, &MenuItemType)> = sub
+            .items
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.r#type,
+                    MenuItemType::Notebook | MenuItemType::NotebookNote
+                )
+            })
+            .map(|i| (i.label.as_str(), &i.r#type))
+            .collect();
+        assert_eq!(
+            content_items,
+            vec![
+                ("Projects", &MenuItemType::Notebook),
+                ("AAA Note", &MenuItemType::NotebookNote),
+            ]
+        );
+
+        // Rename Personal -> Journal
+        let renamed = rename_notebook_folder(&root, &personal.path, "Journal").unwrap();
+        assert_eq!(renamed.title, "Journal");
+        assert!(renamed.path.is_dir());
+        assert!(!personal.path.exists());
+
+        // Delete # Inbox
+        delete_notebook_folder(&root, &pinned.path).unwrap();
+        assert!(!pinned.path.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_delete_notebook_folder_symlink_does_not_delete_target() {
+        use std::os::unix::fs::symlink;
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = unique_tmp_dir("nb_sym_root");
+        let external = unique_tmp_dir("nb_sym_ext");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&external).unwrap();
+        fs::write(external.join("precious.md"), "# Keep Me\n").unwrap();
+
+        let link = root.join("LinkedVault");
+        symlink(&external, &link).unwrap();
+
+        delete_notebook_folder(&root, &link).unwrap();
+        assert!(!link.exists());
+        assert!(external.join("precious.md").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&external);
     }
 }

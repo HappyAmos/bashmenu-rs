@@ -9,7 +9,7 @@
 #   yamlfoldermenuconvert.sh [FILE.yml ...]
 #
 #   With no arguments, converts all *.yml files in ~/.config/bashmenu/notebooks/
-#   and updates {notebooks_dir}/notes.yml -> {notebooks_dir}/Notes in
+#   and updates {notebooks_dir}/notes.yml -> {notebooks_dir} in
 #   ~/.config/bashmenu/bashmenu.mnu (saving a .bak copy first).
 #
 # DEPENDENCIES: none
@@ -412,13 +412,13 @@ else
         done
     fi
 
-    # Update local bashmenu.mnu reference from notes.yml -> Notes if present
+    # Update local bashmenu.mnu reference from notes.yml -> notebooks root if present
     MNU_FILE="$CONFIG_DIR/bashmenu.mnu"
     if [ -f "$MNU_FILE" ] && grep -Eq '\{(notebooks_dir|notebooks)\}/notes\.yml' "$MNU_FILE"; then
         mnu_bak=$(backup_path_for "$MNU_FILE")
         cp -- "$MNU_FILE" "$mnu_bak"
-        sed -i.tmp -E 's|\{(notebooks_dir|notebooks)\}/notes\.yml|{\1}/Notes|g' "$MNU_FILE"
+        sed -i.tmp -E 's|\{(notebooks_dir|notebooks)\}/notes\.yml|{\1}|g' "$MNU_FILE"
         rm -f -- "${MNU_FILE}.tmp"
-        echo "  [OK] Updated {notebooks_dir}/notes.yml -> {notebooks_dir}/Notes in $MNU_FILE (backup: $mnu_bak)"
+        echo "  [OK] Updated {notebooks_dir}/notes.yml -> {notebooks_dir} in $MNU_FILE (backup: $mnu_bak)"
     fi
 fi
