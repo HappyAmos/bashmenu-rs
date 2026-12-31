@@ -244,9 +244,10 @@ pub fn render_markdown_themed_with_gif_mode(
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_HEADING_ATTRIBUTES);
 
-    // CommonMark §2.3 (Insecure characters): replace U+0000 with U+FFFD (zero-copy when absent)
-    let sanitized: std::borrow::Cow<'_, str> = if source.contains('\0') {
-        std::borrow::Cow::Owned(source.replace('\0', "\u{FFFD}"))
+    // CommonMark §2.3 (Insecure characters): replace U+0000 (and our internal
+    // PREFORMATTED_CELL_ROW sentinel U+0001) with U+FFFD (zero-copy when absent).
+    let sanitized: std::borrow::Cow<'_, str> = if source.contains(['\0', PREFORMATTED_CELL_ROW]) {
+        std::borrow::Cow::Owned(source.replace(['\0', PREFORMATTED_CELL_ROW], "\u{FFFD}"))
     } else {
         std::borrow::Cow::Borrowed(source)
     };
@@ -396,10 +397,10 @@ struct MarkdownRenderer {
     align_stack: Vec<bashmenu_core::Align>,
     /// Active HTML reading direction stack (`ltr` / `rtl`)
     dir_stack: Vec<bashmenu_core::TextDir>,
-    /// Active HTML `<font face="...">` / `font="..."` stack
-    html_font_stack: Vec<(String, Option<bashmenu_tui::UnicodeFont>)>,
+    /// Active HTML `<font face="...">` / `font="..."` / `unicode-font="..."` stack
+    html_font_stack: Vec<(String, Option<ActiveFont>)>,
     /// Active BBCode `[font=...]` / `[ufont=...]` stack
-    bbcode_font_stack: Vec<bashmenu_tui::UnicodeFont>,
+    bbcode_font_stack: Vec<ActiveFont>,
     /// Buffered styled text chunks accumulated while `UnicodeFont::Flip` is active
     /// so styled spans like `[font=flip]Hello **World**![/font]` reverse as a whole.
     flip_chunks: Vec<FlipChunk>,
@@ -414,6 +415,43 @@ enum ListState {
     Unordered,
     /// Ordered numbered list with current integer item number
     Ordered(u64),
+}
+
+/// Sentinel prefix for preformatted multi-row table cell lines (e.g. `BigFont`
+/// block art) so `flush_table` and `wrap_cell_text` preserve leading spaces and
+/// clip instead of word-wrapping across glyph columns.
+const PREFORMATTED_CELL_ROW: char = '\x01';
+
+/// Active inline or block font resolved from `[font=...]` / `[ufont=...]` or
+/// HTML `<font face="...">` / `font="..."` / `unicode-font="..."`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActiveFont {
+    /// Single-row Unicode character transform (27 styles).
+    Unicode(bashmenu_tui::UnicodeFont),
+    /// Multi-row (or plain `system`) block-glyph big font (9 styles).
+    Big(bashmenu_tui::big_font::BigFontStyle),
+}
+
+impl ActiveFont {
+    /// Resolves a font name: checks the 27 single-row `UnicodeFont` styles first
+    /// (preserving `7seg` -> `UnicodeFont::Segmented`), then falls back to the 9
+    /// `BigFontStyle` styles (`system`, `mini`, `thin`, `retro`, `led`, `led-bold`,
+    /// `block`, `compact`, `tall`).
+    fn parse(name: &str) -> Option<Self> {
+        if let Some(uf) = bashmenu_tui::UnicodeFont::parse(name) {
+            Some(Self::Unicode(uf))
+        } else {
+            let norm = name.trim().trim_matches('"').trim_matches('\'');
+            match bashmenu_tui::big_font::BigFontStyle::parse(norm)? {
+                bashmenu_tui::big_font::BigFontStyle::Unicode(uf) => Some(Self::Unicode(uf)),
+                big => Some(Self::Big(big)),
+            }
+        }
+    }
+
+    fn is_flip(self) -> bool {
+        matches!(self, Self::Unicode(bashmenu_tui::UnicodeFont::Flip))
+    }
 }
 
 /// A styled text fragment buffered while `UnicodeFont::Flip` is active.
@@ -489,9 +527,9 @@ impl MarkdownRenderer {
         }
     }
 
-    /// Returns the currently active Unicode font (BBCode `[font=...]` takes
-    /// precedence over enclosing HTML `<font face="...">` / `font="..."`).
-    fn active_unicode_font(&self) -> Option<bashmenu_tui::UnicodeFont> {
+    /// Returns the currently active font (BBCode `[font=...]` takes precedence
+    /// over enclosing HTML `<font face="...">` / `font="..."` / `unicode-font="..."`).
+    fn active_font(&self) -> Option<ActiveFont> {
         self.bbcode_font_stack
             .last()
             .copied()
@@ -499,11 +537,15 @@ impl MarkdownRenderer {
     }
 
     /// Parses inline `[font=<name>]` / `[ufont=<name>]` / `[/font]` / `[/ufont]`
-    /// BBCode tags and applies the active [`bashmenu_tui::UnicodeFont`] (from
-    /// BBCode or enclosing HTML `<font face="...">` / `font="..."`) when
-    /// [`bashmenu_tui::unicode_fonts_enabled()`] is true.
-    fn apply_unicode_fonts(&mut self, text: &str) -> String {
-        if self.active_unicode_font().is_none() && !text.contains('[') {
+    /// BBCode tags and applies the active [`ActiveFont`] (from BBCode or
+    /// enclosing HTML `<font>`).
+    ///
+    /// When `allow_big_multiline` is true (table cells), multi-row `BigFontStyle`
+    /// segments expand into [`PREFORMATTED_CELL_ROW`]-prefixed lines joined by
+    /// `'\n'`. When false (single-line headings), `BigFontStyle` tags are stripped
+    /// cleanly to plain text.
+    fn apply_fonts(&mut self, text: &str, allow_big_multiline: bool) -> String {
+        if self.active_font().is_none() && !text.contains('[') {
             return text.to_string();
         }
         let enabled = bashmenu_tui::unicode_fonts_enabled();
@@ -512,19 +554,57 @@ impl MarkdownRenderer {
         let mut seg_start = 0usize;
         let mut i = 0usize;
 
-        let flush_segment =
-            |out: &mut String, seg: &str, font: Option<bashmenu_tui::UnicodeFont>| {
-                if seg.is_empty() {
-                    return;
-                }
-                if enabled {
-                    if let Some(uf) = font {
-                        out.push_str(&uf.transform(seg));
+        let flush_segment = |out: &mut String, seg: &str, font: Option<ActiveFont>| {
+            if seg.is_empty() {
+                return;
+            }
+            let is_multiline_big = matches!(
+                font,
+                Some(ActiveFont::Big(style))
+                    if allow_big_multiline
+                        && style != bashmenu_tui::big_font::BigFontStyle::System
+            );
+            if !is_multiline_big {
+                let prev_is_preformatted = out
+                    .rsplit('\n')
+                    .next()
+                    .is_some_and(|l| l.starts_with(PREFORMATTED_CELL_ROW));
+                if prev_is_preformatted {
+                    if seg.trim().is_empty() {
                         return;
                     }
+                    out.push('\n');
                 }
-                out.push_str(seg);
-            };
+            }
+            match font {
+                Some(ActiveFont::Unicode(uf)) if enabled => {
+                    out.push_str(&uf.transform(seg));
+                }
+                Some(ActiveFont::Big(style))
+                    if allow_big_multiline
+                        && style != bashmenu_tui::big_font::BigFontStyle::System =>
+                {
+                    for raw_line in seg.split('\n') {
+                        let trimmed = raw_line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        let rows = bashmenu_tui::big_font::render_big_text(trimmed, style);
+                        for (idx, row) in rows.into_iter().enumerate() {
+                            if idx > 0 {
+                                out.push('\n');
+                            }
+                            out.push(PREFORMATTED_CELL_ROW);
+                            out.push_str(&row);
+                        }
+                    }
+                }
+                _ => out.push_str(seg),
+            }
+        };
 
         while i < bytes.len() {
             if bytes[i] == b'[' {
@@ -533,7 +613,7 @@ impl MarkdownRenderer {
                     let inner = text[i + 1..close_idx].trim();
                     let lower = inner.to_ascii_lowercase();
                     if lower == "/font" || lower == "/ufont" {
-                        flush_segment(&mut out, &text[seg_start..i], self.active_unicode_font());
+                        flush_segment(&mut out, &text[seg_start..i], self.active_font());
                         self.bbcode_font_stack.pop();
                         i = close_idx + 1;
                         seg_start = i;
@@ -542,13 +622,9 @@ impl MarkdownRenderer {
                         .strip_prefix("font=")
                         .or_else(|| lower.strip_prefix("ufont="))
                     {
-                        if let Some(uf) = bashmenu_tui::UnicodeFont::parse(font_name.trim()) {
-                            flush_segment(
-                                &mut out,
-                                &text[seg_start..i],
-                                self.active_unicode_font(),
-                            );
-                            self.bbcode_font_stack.push(uf);
+                        if let Some(af) = ActiveFont::parse(font_name.trim()) {
+                            flush_segment(&mut out, &text[seg_start..i], self.active_font());
+                            self.bbcode_font_stack.push(af);
                             i = close_idx + 1;
                             seg_start = i;
                             continue;
@@ -559,8 +635,136 @@ impl MarkdownRenderer {
             let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
             i += ch_len;
         }
-        flush_segment(&mut out, &text[seg_start..], self.active_unicode_font());
+        flush_segment(&mut out, &text[seg_start..], self.active_font());
         out
+    }
+
+    /// Appends `text` into `self.current_cell` with `[font=...]` / `<font>`
+    /// handling and optional inline ANSI styles (applied inside each
+    /// [`PREFORMATTED_CELL_ROW`]-prefixed line so table wrapping preserves them).
+    fn push_table_cell_text(&mut self, text: &str, apply_inline_styles: bool) {
+        let transformed = self.apply_fonts(text, true);
+        if transformed.is_empty() {
+            return;
+        }
+        let has_preformatted = transformed.contains(PREFORMATTED_CELL_ROW);
+        let style_line = |line: &str| -> String {
+            if !apply_inline_styles {
+                return line.to_string();
+            }
+            let mut formatted = String::new();
+            if self.bold {
+                formatted.push_str("\x1b[1m");
+            }
+            if self.italic {
+                formatted.push_str("\x1b[3m");
+            }
+            if self.strikethrough {
+                formatted.push_str("\x1b[9m");
+            }
+            if let Some(ref url) = self.link_url {
+                let link_esc = self.palette.ansi_escape_for_token(
+                    SyntaxToken::Link,
+                    self.bold,
+                    self.italic,
+                    true,
+                    false,
+                );
+                formatted.push_str(&format!(
+                    "\x1b]8;;{}\x1b\\{}{}\x1b[0m\x1b]8;;\x1b\\",
+                    url, link_esc, line
+                ));
+            } else {
+                formatted.push_str(line);
+            }
+            if (self.bold || self.italic || self.strikethrough) && self.link_url.is_none() {
+                formatted.push_str("\x1b[0m");
+            }
+            formatted
+        };
+
+        if !has_preformatted {
+            let prev_is_preformatted = self
+                .current_cell
+                .rsplit('\n')
+                .next()
+                .is_some_and(|l| l.starts_with(PREFORMATTED_CELL_ROW));
+            if prev_is_preformatted && !transformed.trim().is_empty() {
+                self.current_cell.push('\n');
+            }
+            self.current_cell.push_str(&style_line(&transformed));
+            return;
+        }
+
+        for (idx, line) in transformed.split('\n').enumerate() {
+            if idx > 0 {
+                self.current_cell.push('\n');
+            }
+            if let Some(raw) = line.strip_prefix(PREFORMATTED_CELL_ROW) {
+                if !self.current_cell.is_empty() && !self.current_cell.ends_with('\n') {
+                    self.current_cell.push('\n');
+                }
+                self.current_cell.push(PREFORMATTED_CELL_ROW);
+                self.current_cell.push_str(&style_line(raw));
+            } else {
+                self.current_cell.push_str(&style_line(line));
+            }
+        }
+    }
+
+    /// Emits a multi-row `BigFontStyle` text block in body context as unwrapped
+    /// lines, respecting active blockquote/list prefixes, alignment, and inline
+    /// ANSI styles.
+    fn emit_big_font_block(&mut self, seg: &str, style: bashmenu_tui::big_font::BigFontStyle) {
+        for raw_line in seg.split('\n') {
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            self.flush_line();
+            let rows = bashmenu_tui::big_font::render_big_text(trimmed, style);
+            for (row_idx, row) in rows.into_iter().enumerate() {
+                let is_continuation = row_idx > 0 || !self.pending_list_marker;
+                let prefix_vis = self.write_line_prefix(is_continuation);
+                let row_vis = crate::ansi::visual_width(&row);
+
+                let mut styled = String::new();
+                if self.bold {
+                    styled.push_str("\x1b[1m");
+                }
+                if self.italic {
+                    styled.push_str("\x1b[3m");
+                }
+                if self.underline {
+                    styled.push_str("\x1b[4m");
+                }
+                if self.strikethrough {
+                    styled.push_str("\x1b[9m");
+                }
+                if let Some(ref url) = self.link_url {
+                    let link_esc = self.palette.ansi_escape_for_token(
+                        SyntaxToken::Link,
+                        self.bold,
+                        self.italic,
+                        true,
+                        false,
+                    );
+                    styled.push_str(&format!(
+                        "\x1b]8;;{}\x1b\\{}{}\x1b[0m\x1b]8;;\x1b\\",
+                        url, link_esc, row
+                    ));
+                } else {
+                    styled.push_str(&row);
+                    if self.bold || self.italic || self.underline || self.strikethrough {
+                        styled.push_str("\x1b[0m");
+                    }
+                }
+
+                self.current_line.push_str(&styled);
+                self.current_line_vis = prefix_vis + row_vis;
+                self.flush_line();
+            }
+        }
     }
 
     /// Flushes any buffered `UnicodeFont::Flip` styled chunks in reverse order
@@ -594,12 +798,10 @@ impl MarkdownRenderer {
 
     /// Emits body text with inline `[font=...]` / `<font>` handling, buffering
     /// styled runs when `UnicodeFont::Flip` is active so phrase reversal spans
-    /// across bold/italic/link boundaries.
+    /// across bold/italic/link boundaries, and expanding multi-row `BigFontStyle`
+    /// segments as unwrapped block lines.
     fn emit_body_text_with_fonts(&mut self, text: &str) {
-        if self.active_unicode_font().is_none()
-            && self.flip_chunks.is_empty()
-            && !text.contains('[')
-        {
+        if self.active_font().is_none() && self.flip_chunks.is_empty() && !text.contains('[') {
             self.emit_styled_text_direct(text);
             return;
         }
@@ -612,8 +814,8 @@ impl MarkdownRenderer {
             if seg.is_empty() {
                 return;
             }
-            let font = this.active_unicode_font();
-            if enabled && font == Some(bashmenu_tui::UnicodeFont::Flip) {
+            let font = this.active_font();
+            if enabled && font.is_some_and(ActiveFont::is_flip) {
                 this.flip_chunks.push(FlipChunk {
                     text: bashmenu_tui::UnicodeFont::Flip.transform(seg),
                     bold: this.bold,
@@ -624,14 +826,18 @@ impl MarkdownRenderer {
                 });
             } else {
                 this.flush_flip_chunks();
-                if enabled {
-                    if let Some(uf) = font {
+                match font {
+                    Some(ActiveFont::Unicode(uf)) if enabled => {
                         let transformed = uf.transform(seg);
                         this.emit_styled_text_direct(&transformed);
-                        return;
                     }
+                    Some(ActiveFont::Big(style))
+                        if style != bashmenu_tui::big_font::BigFontStyle::System =>
+                    {
+                        this.emit_big_font_block(seg, style);
+                    }
+                    _ => this.emit_styled_text_direct(seg),
                 }
-                this.emit_styled_text_direct(seg);
             }
         };
 
@@ -643,12 +849,9 @@ impl MarkdownRenderer {
                     let lower = inner.to_ascii_lowercase();
                     if lower == "/font" || lower == "/ufont" {
                         emit_seg(self, &text[seg_start..i]);
-                        let was_flip =
-                            self.active_unicode_font() == Some(bashmenu_tui::UnicodeFont::Flip);
+                        let was_flip = self.active_font().is_some_and(ActiveFont::is_flip);
                         self.bbcode_font_stack.pop();
-                        if was_flip
-                            && self.active_unicode_font() != Some(bashmenu_tui::UnicodeFont::Flip)
-                        {
+                        if was_flip && !self.active_font().is_some_and(ActiveFont::is_flip) {
                             self.flush_flip_chunks();
                         }
                         i = close_idx + 1;
@@ -658,12 +861,11 @@ impl MarkdownRenderer {
                         .strip_prefix("font=")
                         .or_else(|| lower.strip_prefix("ufont="))
                     {
-                        if let Some(uf) = bashmenu_tui::UnicodeFont::parse(font_name.trim()) {
+                        if let Some(af) = ActiveFont::parse(font_name.trim()) {
                             emit_seg(self, &text[seg_start..i]);
-                            let was_flip =
-                                self.active_unicode_font() == Some(bashmenu_tui::UnicodeFont::Flip);
-                            self.bbcode_font_stack.push(uf);
-                            if was_flip && uf != bashmenu_tui::UnicodeFont::Flip {
+                            let was_flip = self.active_font().is_some_and(ActiveFont::is_flip);
+                            self.bbcode_font_stack.push(af);
+                            if was_flip && !af.is_flip() {
                                 self.flush_flip_chunks();
                             }
                             i = close_idx + 1;
@@ -699,7 +901,7 @@ impl MarkdownRenderer {
                         || lower
                             .strip_prefix("font=")
                             .or_else(|| lower.strip_prefix("ufont="))
-                            .is_some_and(|n| bashmenu_tui::UnicodeFont::parse(n.trim()).is_some());
+                            .is_some_and(|n| ActiveFont::parse(n.trim()).is_some());
                     if is_font_tag {
                         out.push_str(&text[seg_start..i]);
                         i = close_idx + 1;
@@ -1098,6 +1300,7 @@ impl MarkdownRenderer {
                 }
                 Event::End(TagEnd::TableCell) => {
                     self.bbcode_font_stack.clear();
+                    self.html_font_stack.clear();
                     self.current_row
                         .push(std::mem::take(&mut self.current_cell));
                 }
@@ -1143,7 +1346,7 @@ impl MarkdownRenderer {
                     } else if self.heading_level.is_some() {
                         self.heading_raw_text
                             .push_str(&Self::strip_font_bbcode_tags(&text));
-                        let transformed = self.apply_unicode_fonts(&text);
+                        let transformed = self.apply_fonts(&text, false);
                         if let Some(ref url) = self.link_url {
                             self.heading_text.push_str(&format!(
                                 "\x1b]8;;{}\x1b\\{}\x1b]8;;\x1b\\",
@@ -1155,38 +1358,7 @@ impl MarkdownRenderer {
                     } else if self.in_code_block {
                         self.code_block_text.push_str(&text);
                     } else if self.in_table {
-                        let transformed = self.apply_unicode_fonts(&text);
-                        let mut formatted = String::new();
-                        if self.bold {
-                            formatted.push_str("\x1b[1m");
-                        }
-                        if self.italic {
-                            formatted.push_str("\x1b[3m");
-                        }
-                        if self.strikethrough {
-                            formatted.push_str("\x1b[9m");
-                        }
-                        if let Some(ref url) = self.link_url {
-                            let link_esc = self.palette.ansi_escape_for_token(
-                                SyntaxToken::Link,
-                                self.bold,
-                                self.italic,
-                                true,
-                                false,
-                            );
-                            formatted.push_str(&format!(
-                                "\x1b]8;;{}\x1b\\{}{}\x1b[0m\x1b]8;;\x1b\\",
-                                url, link_esc, transformed
-                            ));
-                        } else {
-                            formatted.push_str(&transformed);
-                        }
-                        if (self.bold || self.italic || self.strikethrough)
-                            && self.link_url.is_none()
-                        {
-                            formatted.push_str("\x1b[0m");
-                        }
-                        self.current_cell.push_str(&formatted);
+                        self.push_table_cell_text(&text, true);
                     } else if self.in_html_code {
                         self.flush_flip_chunks();
                         let code_esc = self.palette.ansi_escape_for_token(
@@ -1255,9 +1427,16 @@ impl MarkdownRenderer {
                         self.heading_raw_text.push(' ');
                         self.heading_text.push(' ');
                     } else if self.in_table {
-                        self.current_cell.push(' ');
+                        let prev_is_preformatted = self
+                            .current_cell
+                            .rsplit('\n')
+                            .next()
+                            .is_some_and(|l| l.starts_with(PREFORMATTED_CELL_ROW));
+                        if !prev_is_preformatted {
+                            self.current_cell.push(' ');
+                        }
                     } else if bashmenu_tui::unicode_fonts_enabled()
-                        && self.active_unicode_font() == Some(bashmenu_tui::UnicodeFont::Flip)
+                        && self.active_font().is_some_and(ActiveFont::is_flip)
                         && !self.flip_chunks.is_empty()
                     {
                         self.flip_chunks.push(FlipChunk {
@@ -1307,12 +1486,11 @@ impl MarkdownRenderer {
                     if self.in_html_pre {
                         self.html_pre_text.push_str(&text);
                     } else if self.in_table {
-                        let transformed = self.apply_unicode_fonts(&text);
-                        self.current_cell.push_str(&transformed);
+                        self.push_table_cell_text(&text, false);
                     } else if self.heading_level.is_some() {
                         self.heading_raw_text
                             .push_str(&Self::strip_font_bbcode_tags(&text));
-                        let transformed = self.apply_unicode_fonts(&text);
+                        let transformed = self.apply_fonts(&text, false);
                         self.heading_text.push_str(&transformed);
                     } else if self.in_html_code {
                         self.flush_flip_chunks();
@@ -1345,12 +1523,13 @@ impl MarkdownRenderer {
                             let parsed = html_attr(&attrs, "face")
                                 .or_else(|| html_attr(&attrs, "name"))
                                 .or_else(|| html_attr(&attrs, "font"))
-                                .and_then(bashmenu_tui::UnicodeFont::parse);
+                                .and_then(ActiveFont::parse);
                             self.html_font_stack.push((name.clone(), parsed));
-                        } else if let Some(uf) =
-                            html_attr(&attrs, "font").and_then(bashmenu_tui::UnicodeFont::parse)
+                        } else if let Some(af) = html_attr(&attrs, "font")
+                            .or_else(|| html_attr(&attrs, "unicode-font"))
+                            .and_then(ActiveFont::parse)
                         {
-                            self.html_font_stack.push((name.clone(), Some(uf)));
+                            self.html_font_stack.push((name.clone(), Some(af)));
                         }
                     }
                     match name.as_str() {
@@ -1530,8 +1709,7 @@ impl MarkdownRenderer {
                     }
                 }
                 HtmlToken::EndTag { name } => {
-                    let was_flip =
-                        self.active_unicode_font() == Some(bashmenu_tui::UnicodeFont::Flip);
+                    let was_flip = self.active_font().is_some_and(ActiveFont::is_flip);
                     if let Some(pos) = self
                         .html_font_stack
                         .iter()
@@ -1539,9 +1717,7 @@ impl MarkdownRenderer {
                     {
                         self.html_font_stack.truncate(pos);
                     }
-                    if was_flip
-                        && self.active_unicode_font() != Some(bashmenu_tui::UnicodeFont::Flip)
-                    {
+                    if was_flip && !self.active_font().is_some_and(ActiveFont::is_flip) {
                         self.flush_flip_chunks();
                     }
                     match name.as_str() {
@@ -1599,8 +1775,14 @@ impl MarkdownRenderer {
                         }
                         "th" | "td" => {
                             self.bbcode_font_stack.clear();
+                            self.html_font_stack.clear();
                             let cell = std::mem::take(&mut self.current_cell);
-                            self.current_row.push(cell.trim().to_string());
+                            let finalized = if cell.contains(PREFORMATTED_CELL_ROW) {
+                                cell.trim_matches('\n').to_string()
+                            } else {
+                                cell.trim().to_string()
+                            };
+                            self.current_row.push(finalized);
                         }
                         "tr" => {
                             if !self.current_row.is_empty() {
@@ -1912,13 +2094,24 @@ impl MarkdownRenderer {
                 }
                 let vis = cell
                     .split('\n')
-                    .map(|line| crate::ansi::visual_width(line.trim()))
+                    .map(|line| {
+                        if let Some(raw) = line.strip_prefix(PREFORMATTED_CELL_ROW) {
+                            crate::ansi::visual_width(raw)
+                        } else {
+                            crate::ansi::visual_width(line.trim())
+                        }
+                    })
                     .max()
                     .unwrap_or(0);
                 nat_w[c] = nat_w[c].max(vis);
-                for word in cell.split_whitespace() {
-                    let w_vis = crate::ansi::visual_width(word);
-                    min_w[c] = min_w[c].max(w_vis);
+                for line in cell.split('\n') {
+                    if line.starts_with(PREFORMATTED_CELL_ROW) {
+                        continue;
+                    }
+                    for word in line.split_whitespace() {
+                        let w_vis = crate::ansi::visual_width(word);
+                        min_w[c] = min_w[c].max(w_vis);
+                    }
                 }
             }
         }
@@ -3221,7 +3414,41 @@ fn wrap_cell_text(text: &str, max_width: usize) -> Vec<String> {
     wrap_cell_single_line(text, max_width)
 }
 
+/// Returns `true` if `s` contains an OSC 8 hyperlink opener (`\x1b]8;...;<uri>`)
+/// that has not been closed by a subsequent `\x1b]8;;` terminator.
+fn has_unclosed_osc8(s: &str) -> bool {
+    let mut open = false;
+    let mut rest = s;
+    while let Some(pos) = rest.find("\x1b]8;") {
+        let after = &rest[pos + 4..];
+        let term = after
+            .find("\x1b\\")
+            .map(|p| (p, 2))
+            .into_iter()
+            .chain(after.find('\x07').map(|p| (p, 1)))
+            .min_by_key(|&(p, _)| p);
+        let Some((end, term_len)) = term else {
+            break;
+        };
+        let payload = &after[..end];
+        let uri = payload.split_once(';').map_or("", |(_, u)| u);
+        open = !uri.is_empty();
+        rest = &after[end + term_len..];
+    }
+    open
+}
+
 fn wrap_cell_single_line(text: &str, max_width: usize) -> Vec<String> {
+    if let Some(raw) = text.strip_prefix(PREFORMATTED_CELL_ROW) {
+        if crate::ansi::visual_width(raw) <= max_width {
+            return vec![raw.to_string()];
+        }
+        let (mut clipped, _) = crate::ansi::split_ansi_line(raw, max_width);
+        if has_unclosed_osc8(&clipped) {
+            clipped.push_str("\x1b]8;;\x1b\\");
+        }
+        return vec![clipped];
+    }
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return vec![String::new()];
@@ -3640,6 +3867,184 @@ Custom target paragraph with <b>bold</b>, <i>italic</i>, <u>under</u>, and <kbd>
         assert!(
             !plain.contains("<br"),
             "raw <br/> tag must not appear in rendered table:\n{plain}"
+        );
+    }
+
+    #[test]
+    fn test_big_fonts_in_body_and_table_cells() {
+        let _lock = UNICODE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = OverrideResetGuard;
+        bashmenu_tui::set_unicode_fonts_override(Some(true));
+
+        let md = "\
+[font=\"mini\"]HI[/font]
+
+<font face=\"retro\">A1</font>
+
+[font=\"system\"]plain-ok[/font]
+
+[font=\"7seg\"]12[/font]
+
+[font=\"led\"]12[/font]
+
+<span unicode-font=\"outlined\">AB</span>
+
+| Font | Example |
+| :--- | :--- |
+| `outlined` | [font=\"outlined\"]outlined <br/> 0123[/font] |
+| `segmented` | [font=\"segmented\"]segmented <br/> 0123[/font] |
+| `mini` | [font=\"mini\"]mini <br/> ABC 123 [/font] |
+";
+        let rendered = render_markdown_full(md, 100, None, true, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+
+        // No raw [font=...] / [/font] or sentinel chars leaked
+        assert!(
+            !plain.contains("[font=") && !plain.contains("[/font]") && !plain.contains('\x01'),
+            "raw font tags or sentinels leaked:\n{plain}"
+        );
+
+        // Body BigFont::Mini renders all 3 rows
+        for row in bashmenu_tui::big_font::render_big_text(
+            "HI",
+            bashmenu_tui::big_font::BigFontStyle::Mini,
+        ) {
+            assert!(
+                plain.contains(&row),
+                "expected mini body row {row:?} in:\n{plain}"
+            );
+        }
+
+        // Body HTML <font face="retro"> renders all 3 rows
+        for row in bashmenu_tui::big_font::render_big_text(
+            "A1",
+            bashmenu_tui::big_font::BigFontStyle::Retro,
+        ) {
+            assert!(
+                plain.contains(&row),
+                "expected retro body row {row:?} in:\n{plain}"
+            );
+        }
+
+        // BigFont::System passes through cleanly
+        assert!(
+            plain.contains("plain-ok"),
+            "expected system passthrough:\n{plain}"
+        );
+
+        // 7seg precedence stays 1-row UnicodeFont::Segmented, while led renders 4-row Led
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::Segmented.transform("12")),
+            "expected [font=7seg] to stay 1-row segmented:\n{plain}"
+        );
+        for row in
+            bashmenu_tui::big_font::render_big_text("12", bashmenu_tui::big_font::BigFontStyle::Led)
+        {
+            assert!(
+                plain.contains(&row),
+                "expected [font=led] row {row:?} in:\n{plain}"
+            );
+        }
+
+        // Generic HTML unicode-font="..." works
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::Outlined.transform("AB")),
+            "expected <span unicode-font=\"outlined\"> in:\n{plain}"
+        );
+
+        // Table cell outlined & segmented
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::Outlined.transform("outlined")),
+            "expected outlined text in table:\n{plain}"
+        );
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::Segmented.transform("0123")),
+            "expected segmented digits in table:\n{plain}"
+        );
+
+        // Table cell BigFont::Mini across <br/> expands both lines to 3-row blocks
+        for row in bashmenu_tui::big_font::render_big_text(
+            "mini",
+            bashmenu_tui::big_font::BigFontStyle::Mini,
+        ) {
+            assert!(
+                plain.contains(&row),
+                "expected mini table row {row:?} in:\n{plain}"
+            );
+        }
+        for row in bashmenu_tui::big_font::render_big_text(
+            "ABC 123",
+            bashmenu_tui::big_font::BigFontStyle::Mini,
+        ) {
+            assert!(
+                plain.contains(&row),
+                "expected ABC 123 table row {row:?} in:\n{plain}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_big_font_edge_cases_sentinel_trailing_osc8_html_cell_and_heading() {
+        let _lock = UNICODE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = OverrideResetGuard;
+        bashmenu_tui::set_unicode_fonts_override(Some(true));
+
+        // 1. Heading strips [font="mini"] cleanly without leaking \x01 sentinel
+        // 2. Literal \x01 in untrusted table cell is sanitized to U+FFFD
+        // 3. Trailing text after [/font] in same table cell moves to next line
+        // 4. HTML <td> preserves BigFont trailing spaces and clears unclosed <font>
+        let md = "# [font=\"mini\"]Title[/font]\n\n\
+| Col | Value |\n\
+| :--- | :--- |\n\
+| raw | \x01sneaky |\n\
+| mix | [font=\"mini\"]HI[/font] world |\n\n\
+<table><tr><th>K</th><th align=\"right\">V</th></tr>\
+<tr><td>unclosed</td><td align=\"right\"><font face=\"retro\">T</td></tr>\
+<tr><td>next</td><td>plain-after</td></tr></table>\n";
+        let rendered = render_markdown_full(md, 100, None, true, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+
+        assert!(!plain.contains('\x01'), "sentinel leaked:\n{plain}");
+        assert!(
+            rendered.anchors.contains_key("title"),
+            "heading anchor slug should be 'title': {:?}",
+            rendered.anchors
+        );
+        assert!(
+            plain.contains("\u{FFFD}sneaky"),
+            "literal U+0001 should be sanitized to U+FFFD:\n{plain}"
+        );
+
+        let hi_rows = bashmenu_tui::big_font::render_big_text(
+            "HI",
+            bashmenu_tui::big_font::BigFontStyle::Mini,
+        );
+        let hi_last_line = plain
+            .lines()
+            .find(|l| l.contains(hi_rows.last().unwrap()))
+            .expect("expected final HI row");
+        assert!(
+            !hi_last_line.contains("world"),
+            "trailing 'world' must not glue onto BigFont bottom row:\n{hi_last_line}"
+        );
+        assert!(
+            plain.contains("world"),
+            "expected 'world' on subsequent row:\n{plain}"
+        );
+        assert!(
+            plain.contains("plain-after"),
+            "unclosed <font face=\"retro\"> must not leak into next <td>:\n{plain}"
+        );
+
+        // 5. Narrow table clipping a linked BigFont row must close its OSC 8 hyperlink
+        let narrow_md = "\
+| A | Link |\n\
+| :--- | :--- |\n\
+| 1 | [[font=\"tall\"]HELLOWORLD[/font]](https://example.com) |\n";
+        let narrow = render_markdown_full(narrow_md, 40, None, true, false);
+        assert!(
+            !has_unclosed_osc8(&narrow.text),
+            "clipped linked BigFont table row left OSC 8 hyperlink unclosed"
         );
     }
 }

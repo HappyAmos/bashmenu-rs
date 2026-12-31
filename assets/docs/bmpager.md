@@ -71,8 +71,13 @@ bmpager --imh assets/docs/bashmenu.md
 `bmpager` renders files as plain text by default. Pass `-i`, `-m`, `--imh`,
 `--markdown`, or `--html` to enable formatted Markdown and HTML rendering,
 including tables, heading anchors (`<a id="...">`), inline images, all **27
-Unicode font tags** (`[font=<name>]` / `[ufont=<name>]` BBCode and
-`<font face="<name>">` / `font="<name>"` HTML; see
+Unicode font styles + 9 multi-row big fonts** (`[font=<name>]` /
+`[ufont=<name>]` BBCode, `<font face|name|font="<name>">`, and `font="<name>"`
+/ `unicode-font="<name>"` on generic HTML tags; multi-row big fonts render
+unwrapped in body paragraphs, clip instead of wrapping in `<br/>` table cells,
+strip cleanly in headings, and use `led` / `led-bold` for 4-row LEDs because
+`7seg` resolves to 1-row `segmented`; see
+[fonts.md — Multi-Row Big-Font Engine](fonts.md#big-fonts) and
 [fonts.md — Unicode Font Styles](fonts.md#unicode-fonts)), and **multi-line
 Markdown table cells** using `<br>`, `<br/>`, `<br />`, or hard line breaks.
 On bare Linux TTYs without `/dev/fb0` TTF active, Unicode font tags fall back

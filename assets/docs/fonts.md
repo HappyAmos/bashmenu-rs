@@ -23,7 +23,7 @@ lives on this page as the single source of truth.
 
 | Font System | Where It Applies |
 | :--- | :--- |
-| Multi-row big fonts (9 styles) | `<object type="clock" />`, `<object type="banner" />`, `{clock}` modal (`b`/`B`), and `themeedit` (`Widgets: -> <clock-id> -> Font`). |
+| Multi-row big fonts (9 styles) | `<object type="clock" />`, `<object type="banner" />`, `{clock}` modal (`b`/`B`), `themeedit` (`Widgets: -> <clock-id> -> Font`), and `bmpager` / `bashedit` Markdown previews (`F6`/`Shift+F6`) via `[font=<name>]` / `[ufont=<name>]`, `<font face\|name\|font="<name>">`, or `font="<name>"` / `unicode-font="<name>"`. |
 | Single-row Unicode fonts (27 styles) | BBCode `[font=<name>]` / `[ufont=<name>]`, HTML `<font face="<name>">` / `font="<name>"` / `unicode-font="<name>"`, clock `font=` and `date-font=`, `bmpager`, `bashedit` Markdown previews (`F6`/`Shift+F6`), `[IMH]`, and static HTML layout cells. |
 | Bundled TrueType fonts (4 families) | `/dev/fb0` framebuffer rendering (`settings.framebuffer_font`, `BASHMENU_FB_FONT`, `bm-kitty --font`) and desktop terminal `fontconfig` fallbacks. |
 | Nerd Fonts & emoji icons (`{nf:...}`) | Menu item icons, selection indicators, and anywhere macros expand (see [Section 5](#nerd-fonts)). |
@@ -52,6 +52,30 @@ active):
 | `compact` | `quad`, `quadrant` | 4 rows | Half-width 2×2 quadrant-block glyphs. |
 | `tall` | `banner`, `big` | 7 rows | Solid full-block banner glyphs (bare-TTY safe). |
 | *(27 Unicode styles)* | see [Section 3](#unicode-fonts) | 1 row | Single-row Unicode transform (`double`, `wide`, `serif-bold`, `sup`, `sub`, `circled`, `bubble-dark`/`circled-dark`, `flip`, `braille`, `outlined`, `segmented`, etc.; plain text on bare TTY without TTF). |
+
+### Using Big Fonts in `bmpager` (and `bashedit` Markdown Previews)
+
+`bmpager` (and `bashedit` Markdown previews via `F6`/`Shift+F6`, which invoke
+`bmpager --markdown`) also expands all **9 `BigFontStyle` styles** through
+`[font=<name>]` / `[ufont=<name>]`, HTML `<font face|name|font="<name>">`, and
+`font="<name>"` / `unicode-font="<name>"` on generic HTML tags:
+
+- **Body paragraphs:** Multi-row big-font text emits unwrapped so block-art
+  glyphs never wrap mid-character (preserving blockquote/list prefixes,
+  alignment, and inline ANSI styles).
+- **Multi-line `<br/>` table cells:** Expand into preformatted rows that clip
+  rather than word-wrapping in narrow cells, preserving leading spaces and
+  glyph alignment.
+- **`system` / `plain` & headings:** `system` / `plain` passes through as 1-row
+  text. Single-line headings strip big-font tags cleanly to plain text (keeping
+  stable `#anchor` slugs).
+- **`7seg` precedence:** In `[font=7seg]` / `<font face="7seg">` (including
+  `bmpager`), `7seg` resolves to 1-row `segmented` (`UnicodeFont` is checked
+  first); use `led` or `led-bold` for 4-row LED digits in `bmpager`. In
+  `<object type="clock|banner" font="7seg">`, `7seg` still maps to 4-row `led`.
+- **Single-row slots & `[IMH]`:** 1-row UI slots (menu labels, status
+  gutters, prompts, and toasts) and `[IMH]` modals (`InteractiveMarkdownModal`)
+  only apply the 27 single-row Unicode font styles.
 
 ### Curated 20-Font `{clock}` Cycle & Clock Punctuation
 

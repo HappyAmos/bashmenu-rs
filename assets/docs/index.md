@@ -19,7 +19,7 @@ specification, or feature guide.
 | [bashedit.md](bashedit.md) | `bashedit` | Built-in text editor with syntax highlighting, spell check (`F10`/`F12`), and swap recovery. |
 | [themeedit.md](themeedit.md) | `themeedit` | Visual theme and palette editor with live preview, 256/TrueColor picker, and wallpapers. |
 | [shortcutedit.md](shortcutedit.md) | `shortcutedit` | Custom keyboard shortcut and leader-key chord editor (`F9`). |
-| [bmpager.md](bmpager.md) | `bmpager` | Terminal pager with Markdown/HTML rendering, 27 Unicode font tags, multi-line `<br/>` table cells, clickable links, and inline images. |
+| [bmpager.md](bmpager.md) | `bmpager` | Terminal pager with Markdown/HTML rendering, 27 Unicode + 9 big font styles, multi-line `<br/>` table cells, clickable links, and inline images. |
 | [cheat.md](cheat.md) | `cheat` | Cheatsheet search tool with local YAML frontmatter filtering and `cheat.sh` web lookup (with TTY spinner). |
 | [ymlcheck.md](ymlcheck.md) | `ymlcheck` | Standalone validator for configs, menus, themes, layouts, shortcuts, `[IMH]` documents (with script linting), and locales. |
 
