@@ -3437,6 +3437,13 @@ impl MenuView {
                                         &mut marquee_overflow,
                                         tok_regions.as_mut(),
                                     );
+                                    if !item.is_divider() {
+                                        self.dim_carousel_sibling_rect(
+                                            Rect::new(sec_x, row_y, sec_w as u16, 1),
+                                            sibs_drawn,
+                                            buf,
+                                        );
+                                    }
                                     row_off += 1;
                                 }
 
@@ -3479,6 +3486,13 @@ impl MenuView {
                                         &mut marquee_overflow,
                                         tok_regions.as_mut(),
                                     );
+                                    if !item.is_divider() {
+                                        self.dim_carousel_sibling_rect(
+                                            Rect::new(sec_x, row_y, sec_w as u16, 1),
+                                            sibs_drawn,
+                                            buf,
+                                        );
+                                    }
                                     row_off += 1;
                                 }
                             }
@@ -3592,6 +3606,11 @@ impl MenuView {
                                     );
                                     cursor_x = sib_x;
                                     sibs_drawn += 1;
+                                    self.dim_carousel_sibling_rect(
+                                        Rect::new(sib_x, center_y, sib_w as u16, 1),
+                                        sibs_drawn,
+                                        buf,
+                                    );
                                 }
 
                                 let right_bound = sec_x + sec_w as u16;
@@ -3655,6 +3674,11 @@ impl MenuView {
                                     );
                                     cursor_x = sib_x + sib_w as u16;
                                     sibs_drawn += 1;
+                                    self.dim_carousel_sibling_rect(
+                                        Rect::new(sib_x, center_y, sib_w as u16, 1),
+                                        sibs_drawn,
+                                        buf,
+                                    );
                                 }
                             }
                         }
@@ -5673,6 +5697,62 @@ impl MenuView {
             if let Some(bg) = item_style.bg {
                 for x in ctx.inner_x..(ctx.inner_x + ctx.avail_w as u16) {
                     buf[(x, row_y)].bg = bg;
+                }
+            }
+        }
+    }
+
+    /// Progressively dims a rendered carousel sibling's foreground colors toward
+    /// the background based on its slot `distance` (`1, 2, 3, ...`) from the active item.
+    fn dim_carousel_sibling_rect(&self, rect: Rect, distance: usize, buf: &mut Buffer) {
+        if distance == 0 {
+            return;
+        }
+        let factor: f32 = match distance {
+            1 => 0.72,
+            2 => 0.50,
+            3 => 0.34,
+            _ => 0.22,
+        };
+        let buf_area = buf.area;
+        let x0 = rect.left().max(buf_area.left());
+        let x1 = rect.right().min(buf_area.right());
+        let y0 = rect.top().max(buf_area.top());
+        let y1 = rect.bottom().min(buf_area.bottom());
+
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let cell = &mut buf[(x, y)];
+                match self.styles.tier {
+                    crate::ColorTier::Color16 | crate::ColorTier::Color8 => {
+                        cell.modifier.insert(Modifier::DIM);
+                    }
+                    crate::ColorTier::TrueColor | crate::ColorTier::Color256 => {
+                        if cell.fg == Color::Reset {
+                            cell.modifier.insert(Modifier::DIM);
+                            continue;
+                        }
+                        let (fr, fg, fb) = crate::wallpaper::color_to_rgb(cell.fg);
+                        let bg_col = if cell.bg == Color::Reset {
+                            self.styles.background
+                        } else {
+                            cell.bg
+                        };
+                        if bg_col == Color::Reset {
+                            cell.modifier.insert(Modifier::DIM);
+                            continue;
+                        }
+                        let (br, bg, bb) = crate::wallpaper::color_to_rgb(bg_col);
+                        let mix = |f: u8, b: u8| -> u8 {
+                            let v = b as f32 + (f as f32 - b as f32) * factor;
+                            v.round().clamp(0.0, 255.0) as u8
+                        };
+                        let (r, g, b) = (mix(fr, br), mix(fg, bg), mix(fb, bb));
+                        cell.fg = match self.styles.tier {
+                            crate::ColorTier::TrueColor => Color::Rgb(r, g, b),
+                            _ => Color::Indexed(crate::wallpaper::rgb_to_xterm256(r, g, b)),
+                        };
+                    }
                 }
             }
         }

@@ -2103,9 +2103,7 @@ fn main() -> Result<()> {
     let status_gutter = {
         let initial_ctx = make_macro_ctx!(&config);
         config
-            .settings
-            .status_gutter
-            .as_deref()
+            .resolve_status_gutter(active_theme)
             .map(|tmpl| interpolate_placeholders(tmpl, &initial_ctx))
             .unwrap_or_default()
     };
@@ -2724,10 +2722,13 @@ fn main() -> Result<()> {
             .and_then(|v| v.as_u64())
             .unwrap_or(1)
             .max(1);
-        let has_seconds = config
-            .settings
-            .status_gutter
-            .as_deref()
+        let active_theme_for_gutter = if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+            None
+        } else {
+            themes.get(&active_theme_name)
+        };
+        let active_gutter_tmpl = config.resolve_status_gutter(active_theme_for_gutter);
+        let has_seconds = active_gutter_tmpl
             .map(|s| {
                 s.contains("{date_time_24}")
                     || s.contains("{date_time_12}")
@@ -2751,7 +2752,7 @@ fn main() -> Result<()> {
                     false,
                 );
             }
-            if let Some(ref gutter_tmpl) = config.settings.status_gutter {
+            if let Some(gutter_tmpl) = active_gutter_tmpl {
                 let mut ctx = make_macro_ctx!(&config);
                 ctx.window_width = size.width as usize;
                 ctx.window_height = size.height as usize;
@@ -2795,7 +2796,7 @@ fn main() -> Result<()> {
         }
 
         // Keep status gutter refresh spinner in sync using the cached base gutter (no per-tick macro re-eval)
-        if config.settings.status_gutter.is_some() {
+        if active_gutter_tmpl.is_some() {
             let effective_gutter = if plugins_in_flight {
                 let frame = active_spinner_style.current_frame();
                 if cached_base_gutter.is_empty() {
@@ -3369,11 +3370,13 @@ fn main() -> Result<()> {
                                     .plugin_commands(Some(&styles.widget_plugins)),
                                 false,
                             );
-                            if let Some(ref tmpl) = config.settings.status_gutter {
+                            if let Some(tmpl) = config.resolve_status_gutter(resolved_t) {
                                 let mut ctx = make_macro_ctx!(&config);
                                 ctx.window_width = size.width as usize;
                                 ctx.window_height = size.height as usize;
-                                menu_view.set_status_gutter(interpolate_placeholders(tmpl, &ctx));
+                                ctx.screen_width = size.width as usize;
+                                cached_base_gutter = interpolate_placeholders(tmpl, &ctx);
+                                menu_view.set_status_gutter(cached_base_gutter.clone());
                             }
                             if let Some(warn_msg) = layout_warn {
                                 push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
@@ -3635,11 +3638,19 @@ fn main() -> Result<()> {
                                     .plugin_commands(Some(&styles.widget_plugins)),
                                 false,
                             );
-                            if let Some(ref tmpl) = config.settings.status_gutter {
+                            let resolved_t =
+                                if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                    None
+                                } else {
+                                    themes.get(&active_theme_name)
+                                };
+                            if let Some(tmpl) = config.resolve_status_gutter(resolved_t) {
                                 let mut ctx = make_macro_ctx!(&config);
                                 ctx.window_width = size.width as usize;
                                 ctx.window_height = size.height as usize;
-                                menu_view.set_status_gutter(interpolate_placeholders(tmpl, &ctx));
+                                ctx.screen_width = size.width as usize;
+                                cached_base_gutter = interpolate_placeholders(tmpl, &ctx);
+                                menu_view.set_status_gutter(cached_base_gutter.clone());
                             }
                             if let Some(warn_msg) = layout_warn {
                                 push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
@@ -3720,14 +3731,38 @@ fn main() -> Result<()> {
                     };
                     if let Some(opt_val) = submitted {
                         if let Some(new_gutter) = opt_val {
-                            config.settings.status_gutter = Some(new_gutter.clone());
-                            save_config_or_toast(&config_path, &config, &mut toast_rack);
-                            menu_view.set_config(config.clone());
-                            let mut ctx = make_macro_ctx!(&config);
-                            ctx.window_width = size.width as usize;
-                            ctx.window_height = size.height as usize;
-                            let gutter_str = interpolate_placeholders(&new_gutter, &ctx);
-                            menu_view.set_status_gutter(gutter_str);
+                            let mut saved_ok = true;
+                            if !bashmenu_core::is_default_theme_spec(&active_theme_name)
+                                && themes.contains_key(&active_theme_name)
+                            {
+                                let prev = themes
+                                    .get(&active_theme_name)
+                                    .and_then(|t| t.status_gutter.clone());
+                                if let Some(t) = themes.get_mut(&active_theme_name) {
+                                    t.status_gutter = Some(new_gutter.clone());
+                                }
+                                if let Err(e) = bashmenu_core::save_themes(&themes_path, &themes) {
+                                    if let Some(t) = themes.get_mut(&active_theme_name) {
+                                        t.status_gutter = prev;
+                                    }
+                                    let title = t!("bashmenu.toast_config_save_blocked");
+                                    push_error_toast(&mut toast_rack, &title, e.to_string(), 6.0);
+                                    saved_ok = false;
+                                }
+                            } else {
+                                config.settings.status_gutter = Some(new_gutter.clone());
+                                save_config_or_toast(&config_path, &config, &mut toast_rack);
+                                menu_view.set_config(config.clone());
+                            }
+                            if saved_ok {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                ctx.screen_width = size.width as usize;
+                                let gutter_str = interpolate_placeholders(&new_gutter, &ctx);
+                                cached_base_gutter = gutter_str.clone();
+                                menu_view.set_status_gutter(gutter_str);
+                            }
                         }
                         active_modal = ActiveModal::None;
                     }
@@ -5213,12 +5248,20 @@ fn main() -> Result<()> {
                                 apply_menu_display_flags(&mut menu_view, &config, resolved_t);
                             }
                             if key_path == "settings.status_gutter" {
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
                                 let new_gutter =
-                                    config.settings.status_gutter.clone().unwrap_or_default();
+                                    config.resolve_status_gutter(resolved_t).unwrap_or("");
                                 let mut ctx = make_macro_ctx!(&config);
                                 ctx.window_width = size.width as usize;
                                 ctx.window_height = size.height as usize;
-                                let gutter_str = interpolate_placeholders(&new_gutter, &ctx);
+                                ctx.screen_width = size.width as usize;
+                                let gutter_str = interpolate_placeholders(new_gutter, &ctx);
+                                cached_base_gutter = gutter_str.clone();
                                 menu_view.set_status_gutter(gutter_str);
                             }
                         }
@@ -5296,12 +5339,20 @@ fn main() -> Result<()> {
                                 apply_menu_display_flags(&mut menu_view, &config, resolved_t);
                             }
                             if key_path == "settings.status_gutter" {
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
                                 let new_gutter =
-                                    config.settings.status_gutter.clone().unwrap_or_default();
+                                    config.resolve_status_gutter(resolved_t).unwrap_or("");
                                 let mut ctx = make_macro_ctx!(&config);
                                 ctx.window_width = size.width as usize;
                                 ctx.window_height = size.height as usize;
-                                let gutter_str = interpolate_placeholders(&new_gutter, &ctx);
+                                ctx.screen_width = size.width as usize;
+                                let gutter_str = interpolate_placeholders(new_gutter, &ctx);
+                                cached_base_gutter = gutter_str.clone();
                                 menu_view.set_status_gutter(gutter_str);
                             }
                         }
@@ -6431,11 +6482,10 @@ fn main() -> Result<()> {
                             ctx.window_height = size.height as usize;
                             ctx.screen_width = size.width as usize;
                             let gutter_str = config
-                                .settings
-                                .status_gutter
-                                .as_deref()
+                                .resolve_status_gutter(active_theme)
                                 .map(|tmpl| interpolate_placeholders(tmpl, &ctx))
                                 .unwrap_or_default();
+                            cached_base_gutter = gutter_str.clone();
                             menu_view.set_status_gutter(gutter_str);
 
                             menu_view.set_plugin_outputs(plugin_engine.cached_snapshot());
@@ -6464,11 +6514,15 @@ fn main() -> Result<()> {
                                     menu_view.render(f.area(), f.buffer_mut());
                                 });
                             }
+                            let active_t =
+                                if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                    None
+                                } else {
+                                    themes.get(&active_theme_name)
+                                };
                             let current_gutter = config
-                                .settings
-                                .status_gutter
-                                .as_deref()
-                                .unwrap_or("{user} | {battery} | {date_time_24}");
+                                .resolve_status_gutter(active_t)
+                                .unwrap_or(bashmenu_core::DEFAULT_STATUS_GUTTER);
                             let prompt = "Enter status gutter format. Available options: {user}, {battery}, {date}, {date_time_24}, {date_time_24_short}, {date_time_12}, {date_time_12_short}, {host}, {user-mode}, {version}, {utc_seconds}";
                             active_modal = ActiveModal::Input(InputModal::new(
                                 "Configure Status Gutter",

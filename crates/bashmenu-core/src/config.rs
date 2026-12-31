@@ -514,6 +514,22 @@ impl BashMenuConfig {
         }
     }
 
+    /// Resolves the effective status gutter template.
+    ///
+    /// Precedence:
+    /// 1. Active theme's `status_gutter` (if set, including explicit `""` to hide).
+    /// 2. Legacy `settings.status_gutter` from `bashmenu.yml` (silent backwards-compat fallback).
+    /// 3. Built-in [`crate::theme::DEFAULT_STATUS_GUTTER`].
+    pub fn resolve_status_gutter<'a>(&'a self, theme: Option<&'a Theme>) -> Option<&'a str> {
+        if let Some(t_gutter) = theme.and_then(|t| t.status_gutter.as_deref()) {
+            return Some(t_gutter);
+        }
+        if let Some(cfg_gutter) = self.settings.status_gutter.as_deref() {
+            return Some(cfg_gutter);
+        }
+        Some(crate::theme::DEFAULT_STATUS_GUTTER)
+    }
+
     /// Returns the effective help gutter hover delay in seconds (defaulting to 4.0s).
     pub fn help_gutter_delay(&self) -> f64 {
         self.settings.help_gutter_delay.unwrap_or(4.0)
@@ -2166,5 +2182,33 @@ settings:
         );
         explicit.sanitize();
         assert_eq!(explicit.get_value("user.units").as_deref(), Some("metric"));
+    }
+
+    #[test]
+    fn test_resolve_status_gutter_precedence() {
+        let mut cfg = BashMenuConfig::default();
+        assert_eq!(
+            cfg.resolve_status_gutter(None),
+            Some(crate::theme::DEFAULT_STATUS_GUTTER)
+        );
+
+        // Legacy bashmenu.yml fallback when theme has no status_gutter
+        cfg.settings.status_gutter = Some("legacy gutter".to_string());
+        let mut theme = Theme::default();
+        assert_eq!(
+            cfg.resolve_status_gutter(Some(&theme)),
+            Some("legacy gutter")
+        );
+
+        // Theme status_gutter overrides legacy config
+        theme.status_gutter = Some("theme gutter".to_string());
+        assert_eq!(
+            cfg.resolve_status_gutter(Some(&theme)),
+            Some("theme gutter")
+        );
+
+        // Explicit empty theme status_gutter intentionally hides the gutter
+        theme.status_gutter = Some(String::new());
+        assert_eq!(cfg.resolve_status_gutter(Some(&theme)), Some(""));
     }
 }

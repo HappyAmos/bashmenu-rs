@@ -6,9 +6,10 @@ modified: 2026-01-01T00:00:00Z
 ---
 
 # Notebook Shortcuts
-- `[N]`: Create a new note
-- `[M]`: Rename the selected note
-- `[D]`: Delete the selected note
-- `[Enter]`: View note contents in the reader modal
+- `[Ins]` or `[Alt+N]`: Create a new notebook (in Notebooks root) or new note (inside a notebook)
+- `[Alt+F]`: Create a new subfolder inside the current notebook
+- `[Alt+M]`: Rename the selected notebook, subfolder, or note
+- `[Del]` or `[Alt+D]`: Delete the selected notebook, subfolder, or note (with confirmation)
+- `[Enter]`: Open the selected notebook/subfolder or view note contents in the reader modal
 - `[E]`: Edit note contents in the built-in editor
 - `[Esc]` or `[Q]`: Return to the previous menu

@@ -187,6 +187,8 @@ enum ActiveModal {
     IndicatorInput(InputModal),
     /// Default menu item icon configuration dialog.
     DefaultIconInput(InputModal),
+    /// Per-theme status gutter template configuration dialog.
+    StatusGutterInput(InputModal),
     /// "Save As" theme name input dialog.
     SaveAs(InputModal),
     /// "New Theme" name input dialog.
@@ -1144,7 +1146,8 @@ fn main() -> Result<()> {
                     | ActiveModal::WidgetClockInput(_, _, modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
-                    ActiveModal::DefaultIconInput(modal) => {
+                    ActiveModal::DefaultIconInput(modal)
+                    | ActiveModal::StatusGutterInput(modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::SaveAs(modal) => {
@@ -1807,6 +1810,40 @@ fn main() -> Result<()> {
                             }
                             active_modal = ActiveModal::None;
                         }
+                    }
+                    _ => {}
+                },
+                ActiveModal::StatusGutterInput(modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key_with_modifiers(k.code, k.modifiers) {
+                            if let Some(val) = res {
+                                state.set_status_gutter(val);
+                                toast_rack.add(ToastNotification {
+                                    title: Some("Theme Editor".to_string()),
+                                    message: state.status_message.clone(),
+                                    severity: ToastSeverity::Information,
+                                    timeout_secs: 2.0,
+                                });
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(val) = res {
+                                state.set_status_gutter(val);
+                                toast_rack.add(ToastNotification {
+                                    title: Some("Theme Editor".to_string()),
+                                    message: state.status_message.clone(),
+                                    severity: ToastSeverity::Information,
+                                    timeout_secs: 2.0,
+                                });
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Paste(text) => {
+                        modal.paste(text.as_str());
                     }
                     _ => {}
                 },
@@ -3279,7 +3316,10 @@ fn main() -> Result<()> {
                                 }
                                 KeyCode::Backspace => {
                                     if state.current_selected_token().is_some_and(|tok| {
-                                        matches!(tok.kind, TokenKind::WallpaperRenderer)
+                                        matches!(
+                                            tok.kind,
+                                            TokenKind::WallpaperRenderer | TokenKind::StatusGutter
+                                        )
                                     }) {
                                         if let Some(msg) = state.reset_selected_token_to_default() {
                                             toast_rack.add(ToastNotification {
@@ -3680,6 +3720,18 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
             *active_modal = ActiveModal::DefaultIconInput(InputModal::new(
                 t!("themeedit.config_icon_title"),
                 t!("themeedit.config_icon_prompt"),
+                current_val,
+            ));
+        }
+        TokenKind::StatusGutter => {
+            let current_val = state
+                .current_theme
+                .status_gutter
+                .as_deref()
+                .unwrap_or(bashmenu_core::DEFAULT_STATUS_GUTTER);
+            *active_modal = ActiveModal::StatusGutterInput(InputModal::new(
+                "Configure Status Gutter",
+                "Enter status gutter format (empty to hide, Delete/Backspace on token to reset to default):",
                 current_val,
             ));
         }

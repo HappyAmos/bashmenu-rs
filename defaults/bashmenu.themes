@@ -13006,6 +13006,7 @@ dracula:
     gap: 4
   indicator: "{nf:@::}"
   default_icon: "{nf:>:#f105}"
+  status_gutter: "| Theme: {theme} | {user} | Battery: {battery} ({battery_stat}) | Version: {version} | {localip} | [b]{date_time_24_short}[/b]"
   window:
     border_horizontal: ─
     border_vertical: │

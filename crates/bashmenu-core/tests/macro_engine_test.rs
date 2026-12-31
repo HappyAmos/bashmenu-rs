@@ -8,16 +8,17 @@ use unicode_width::UnicodeWidthStr;
 #[test]
 fn test_status_gutter_interpolation() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../defaults/bashmenu.yml");
+    let themes_fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../defaults/bashmenu.themes");
     let config = load_config(fixture).expect("load config");
+    let themes = bashmenu_core::load_themes(themes_fixture).expect("load themes");
 
     let mut ctx = MacroContext::new(&config);
     ctx.window_width = 100;
     ctx.screen_width = 100;
 
     let template = config
-        .settings
-        .status_gutter
-        .as_deref()
+        .resolve_status_gutter(themes.get(&config.theme))
         .expect("status gutter template");
     let interpolated = interpolate_placeholders(template, &ctx);
 

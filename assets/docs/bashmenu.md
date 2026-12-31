@@ -115,7 +115,10 @@ You can also launch it with the `bm` symlink created by the installer.
 - Press `Esc` to return to the parent menu or exit from the root menu.
 - Press `<Ctrl+Space>` (default `<leader>` key) to open the chord overlay.
 - Press `F1` through `F9` for default built-in actions defined in
-  `shortcuts.yml`.
+  `shortcuts.yml` (note: `F7` **Configure Status Gutter** saves the template
+  directly to the active theme's `status_gutter` key in `bashmenu.themes`,
+  falling back to `bashmenu.yml` only for the built-in `[ default ]` theme;
+  setting `""` hides the gutter for that theme).
 - **Notebook & Notebooks Root controls:**
   - **In Notebooks Root (`{notebooks_dir}`):** Lists all non-hidden notebook
     subfolders automatically (no loose notes in the root folder). Press `Ins` /

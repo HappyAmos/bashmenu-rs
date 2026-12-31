@@ -28,7 +28,6 @@ settings:
   display_dividers: theme
   use_nerd_fonts: true
   nerd_font_width: auto
-  status_gutter: "| Theme: {theme} | {user} | Battery: {battery} ({battery_stat}) | Version: {version} | {localip} | [b]{date_time_24_short}[/b]"
   inactivity_timeout:
     milliseconds: 300000
     command: ""

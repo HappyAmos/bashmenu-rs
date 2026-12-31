@@ -125,5 +125,5 @@ pub use theme::{
     BackgroundSource, BackgroundType, DividerConfig, GradientConfig, MarqueeConfig, Theme,
     ThemeCollection, TintConfig, ToastConfig, ToastStyle, WallpaperConfig, WallpaperSetting,
     WidgetClockConfig, WidgetPluginConfig, WindowBorders, ACTIVITY_OVERRIDE_KEYS,
-    DEFAULT_ITEM_ICON, DEFAULT_THEME_LABEL, RANDOM_THEME_LABEL,
+    DEFAULT_ITEM_ICON, DEFAULT_STATUS_GUTTER, DEFAULT_THEME_LABEL, RANDOM_THEME_LABEL,
 };

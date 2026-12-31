@@ -205,7 +205,7 @@ primary signature slot (listed first below):
 | `padding` | `n`, `v h`, or `t r b l` | Inner padding in terminal cells (1, 2, or 4 non-negative integers; whitespace, `,`, or `;` delimited). |
 | `data-if` | predicate name | Conditional visibility flag (prefix with `!` in modals to negate). |
 | `token` | theme token name | Theme color token for the section. |
-| `scroll` | `vertical`, `vertical-carousel`, `horizontal-carousel`, `none` | Scrolling or centered carousel mode. |
+| `scroll` | `vertical`, `vertical-carousel`, `horizontal-carousel`, `none` | Scrolling or centered carousel mode (aliases `carousel-v`, `carousel-h`). Both carousel modes progressively dim non-active siblings by slot distance from the active selection (`0.72` → `0.50` → `0.34` → `0.22` toward background on TrueColor/256-color terminals; `Modifier::DIM` fallback on 16/8-color or `Color::Reset` backgrounds). |
 | `wrap` | `true`, `false` | Wrap-around navigation (defaults to `true` for carousels, `false` for lists). |
 | `item-width` | integer (`>= 6`) | Target column width per item in `horizontal-carousel` (default `24`). |
 | `visible-siblings` | integer (`>= 0`) | Max siblings on each side of centered carousel item (alias: `siblings`). |

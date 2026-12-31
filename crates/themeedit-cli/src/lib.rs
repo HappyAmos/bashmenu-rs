@@ -107,6 +107,8 @@ pub enum TokenKind {
     ModalLayout(bashmenu_tui::ModalLayoutKind),
     /// Default menu item icon glyph definition (e.g., "{nf:>:#f105}")
     DefaultIcon,
+    /// Per-theme status gutter template (e.g., "| Theme: {theme} | {user} | ...")
+    StatusGutter,
     /// Whether menu selection indicators are displayed by default for this theme
     DisplayIndicators,
     /// Whether menu item icons are displayed by default for this theme
@@ -220,6 +222,7 @@ impl TokenItem {
             | TokenKind::GradientStyle
             | TokenKind::Indicator
             | TokenKind::DefaultIcon
+            | TokenKind::StatusGutter
             | TokenKind::DisplayIndicators
             | TokenKind::DisplayIcons
             | TokenKind::DisplayShortcuts
@@ -898,6 +901,10 @@ impl ThemeEditorState {
                 kind: TokenKind::DefaultIcon,
             },
             TokenItem {
+                label: "Status Gutter".to_string(),
+                kind: TokenKind::StatusGutter,
+            },
+            TokenItem {
                 label: "Display Indicator".to_string(),
                 kind: TokenKind::DisplayIndicators,
             },
@@ -1416,6 +1423,11 @@ impl ThemeEditorState {
                     format!("'{}'", raw)
                 }
             }
+            TokenKind::StatusGutter => match self.current_theme.status_gutter.as_deref() {
+                Some("") => "(hidden)".to_string(),
+                Some(s) => s.to_string(),
+                None => "(default)".to_string(),
+            },
             TokenKind::DisplayIndicators => {
                 if self.current_theme.display_indicators.unwrap_or(true) {
                     "true".to_string()
@@ -1930,6 +1942,11 @@ impl ThemeEditorState {
                     "Default icon reset to '{}'",
                     bashmenu_core::DEFAULT_ITEM_ICON
                 ))
+            }
+            TokenKind::StatusGutter => {
+                self.current_theme.status_gutter = None;
+                self.is_modified = true;
+                Some("Status gutter reset to default".to_string())
             }
             TokenKind::DisplayIndicators => {
                 self.current_theme.display_indicators = None;
@@ -2695,6 +2712,18 @@ impl ThemeEditorState {
         };
         self.is_modified = true;
         self.status_message = format!("Updated default icon to '{}'", trimmed);
+    }
+
+    /// Updates the per-theme status gutter template string.
+    /// An empty string explicitly hides the status gutter for this theme.
+    pub fn set_status_gutter(&mut self, gutter: String) {
+        self.current_theme.status_gutter = Some(gutter.clone());
+        self.is_modified = true;
+        self.status_message = if gutter.is_empty() {
+            "Status gutter hidden for this theme".to_string()
+        } else {
+            "Updated theme status gutter".to_string()
+        };
     }
 
     /// Updates the character glyph used for divider rules.
@@ -4414,6 +4443,7 @@ impl ThemeEditorState {
                 TokenKind::DefaultIcon => {
                     key == "default_icon" || key == "icon" || key == "menu_icon"
                 }
+                TokenKind::StatusGutter => key == "status_gutter",
                 TokenKind::DisplayIndicators => key == "display_indicators",
                 TokenKind::DisplayIcons => key == "display_icons",
                 TokenKind::DisplayShortcuts => key == "display_shortcuts",

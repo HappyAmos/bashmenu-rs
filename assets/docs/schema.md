@@ -87,7 +87,7 @@ reading `user.*` keys from `bashmenu.yml`. Global user settings `user.units`
 | `datetimepicker_layout` | string | Inherit | Modular Date & Time Picker modal layout (fallback `modal-datetimepicker.html`). |
 | `use_nerd_fonts` | bool | — | Enable Nerd Font and Emoji glyph tiers. |
 | `nerd_font_width` | string | — | Width mode (`"auto"`, `"fixed"`, `"1"`, `"2"`). |
-| `status_gutter` | string | — | Template string for bottom status gutter. |
+| `status_gutter` | string | — | Legacy fallback for bottom status gutter template (moved to per-theme `status_gutter` in `bashmenu.themes`; omitted in `defaults/bashmenu.yml`). |
 | `inactivity_timeout` | map | — | `{ milliseconds: <u64>, command: <str>, exec_mode: <str> }` (`exec_mode`: `"console"` default, or `"kitty_console"` / `"bm-kitty"` for `/dev/fb0` TTYs). |
 | `refresh_interval` | number/str | — | Periodic refresh interval in seconds. |
 | `pager_editor` | string | — | Preferred editor (e.g., `vim`, `nano`). |
@@ -292,6 +292,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `display_shortcuts` | bool | Show menu hotkeys by default (`true` when omitted). |
 | `display_dividers` | bool | Show user menu dividers (`{divider}` items in `#menu`) by default (`true` when omitted). |
 | `spinner_style` | string | Optional per-theme override for `settings.spinner_style` (`braille`, `dots`, `arc`, `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`). Validated by `ymlcheck -t`. |
+| `status_gutter` | string | Optional per-theme status gutter template (supports placeholders like `{theme}`, `{user}`, `{battery}`, `{date_time_24_short}`, and BBCode; `""` hides the gutter for that theme). Precedence: active theme `status_gutter` > legacy `settings.status_gutter` in `bashmenu.yml` > built-in `DEFAULT_STATUS_GUTTER`. Pressing `F7` in `bashmenu` writes directly to the active theme (falling back to `bashmenu.yml` only for built-in `[ default ]`). |
 | `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`true` by default). |
 | `tints` | map | Per-ID HTML tint overrides (`<id>: { opacity, color, tint_borders }`). |
 | `widget-clocks` | map | Per-theme `<object type="clock" />` overrides keyed by clock ID (`<id>: { format, seconds, blink, font, date, align, color-token, timezone, label, show-timezone, label-pos }`). |

@@ -6,6 +6,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+/// Default status gutter template when neither the active theme nor legacy
+/// `bashmenu.yml` specifies a custom `status_gutter`.
+pub const DEFAULT_STATUS_GUTTER: &str = "| Theme: {theme} | {user} | Battery: {battery} ({battery_stat}) | Version: {version} | {localip} | [b]{date_time_24_short}[/b]";
+
 /// Canonical activity override section keys stored inside a theme palette.
 pub const ACTIVITY_OVERRIDE_KEYS: [&str; 7] = [
     "bashedit",
@@ -940,6 +944,11 @@ pub struct Theme {
     /// `"clock"`, `"moon"`, `"ascii"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spinner_style: Option<String>,
+
+    /// Optional per-theme status gutter template (supports placeholders like
+    /// `{theme}`, `{user}`, `{battery}`, `{date_time_24_short}`, BBCode, etc.).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_gutter: Option<String>,
 
     /// Whether menu selection indicators are displayed by default for this theme (defaults to `true`)
     #[serde(skip_serializing_if = "Option::is_none")]

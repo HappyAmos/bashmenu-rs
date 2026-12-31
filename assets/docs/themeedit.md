@@ -139,7 +139,10 @@ stays blank for non-color tokens or category headings.
     `Text-Mode Fallback` cycler, `Fallback Image` text input, and `[Browse]`
     button (`bg-fallback-mode` and `bg-fallback-image` slots), and preserves
     any configured `background.renderer` value when saving.
-- **Display & Border Toggles (`Theme:` category):** Toggle
+- **Display, Gutter & Border Toggles (`Theme:` category):** Edit
+  `Status Gutter` (`status_gutter` in `bashmenu.themes`) inline—press `Delete`
+  or `Backspace` to reset it to the default template, or set an empty string
+  (`""`) to hide the status gutter for that theme. Toggle
   `Display Indicator`, `Display Icon`, `Display Shortcut`,
   `Display Divider`, and `Tint Borders` (`tint_borders`) between `true` and
   `false` to update the `1:Menu` preview live, or press `Delete` to reset
