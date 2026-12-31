@@ -22,8 +22,9 @@
   notified when a task finishes—run `notify-send "<title>" "<message>"`
   (best-effort).
 - **Testing Checklist Tracking:** As fixes and features land, append concise
-  verification items to the `Testing Checklist` note in
-  `~/.config/bashmenu/notebooks/notes.yml` when present on the host.
+  verification items to
+  `~/.config/bashmenu/notebooks/Notes/testing-checklist.md` when present on the
+  host.
 
 ## 1. Git, PR & CI Workflow
 - **PR Workflow:** `main` is protected (`GH013`). Follow
@@ -67,7 +68,9 @@
   `{fonts_dir}` picker root) rasterizes and alpha-blends Nerd Font `.ttf`/`.otf`
   glyphs using `prev_buffer` cell diffing and dirty-row flushing. Never mutate
   `config.settings.use_nerd_fonts` for runtime fallbacks—use
-  `MacroContext::with_use_nerd_fonts()`.
+  `MacroContext::with_use_nerd_fonts()`. Bundled SIL OFL 1.1 fonts in
+  `defaults/fonts/` (up to 4 fallbacks in `fb_font.rs`) must each ship an
+  `OFL.txt` whose copyright header matches the font's own TTF `name` table.
 - **Kitty Graphics & `bm-kitty`:** In Kitty/Ghostty/WezTerm, render wallpapers
   at `z = -1073741825` so modals stay opaque on top; in `bmpager`, render
   inline PNGs (never background wallpapers) and clear/reload around modals.
@@ -170,9 +173,11 @@
   `<u>`, `<s>`/`<del>`/`<strike>`) and raw BBCode via
   `render_styled_static_text` using tag-stripped visible-width measurement;
   each `<p>` inside a `<td>` creates a separate child `SectionDef`.
-  `big_font.rs` ships 7 styles (`mini`, `thin`, `led`, `led-bold`, `block`,
-  `compact`, `tall`); 3 rows (`mini`/`thin`) is the shortest legible floor
-  (2-row block fonts cannot distinguish `B`/`D` or `E`/`C`).
+  `big_font.rs` ships 8 built-in styles (`system`, `mini`, `thin`, `led`,
+  `led-bold`, `block`, `compact`, `tall`) plus `BigFontStyle::Unicode` (all 25
+  parsed; 17-style `BigFontStyle::CLOCK_CYCLE` for `{clock}`/`themeedit` —
+  always derive cross-crate picker lists from `CLOCK_CYCLE`, never hardcoded
+  string copies); 3 rows (`mini`/`thin`) is the shortest legible floor.
   `parse_section_border_str` and `padding` accept space, comma, and semicolon
   delimiters for multi-edge and style+edge combinations (e.g.,
   `double, top, bottom`). For multi-row auto-sized grids with fused
