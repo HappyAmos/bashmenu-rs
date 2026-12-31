@@ -212,7 +212,12 @@ pub fn render_big_text_with_options(
                     _ => uf.transform(&text.replace(':', " ")),
                 }
             } else {
-                uf.transform(text)
+                match uf {
+                    // Use inline-sized 1-cell dot separators so `:` doesn't tower over sup/sub digits.
+                    UnicodeFont::Superscript => uf.transform(text).replace(':', "\u{02D9}"),
+                    UnicodeFont::Subscript => uf.transform(text).replace(':', "."),
+                    _ => uf.transform(text),
+                }
             };
             vec![rendered]
         }
@@ -484,42 +489,42 @@ fn thin_glyph(ch: char) -> &'static [&'static str; 3] {
 /// `thin_glyph` for punctuation outside the Large Type set.
 fn retro_glyph(ch: char) -> &'static [&'static str; 3] {
     match ch.to_ascii_uppercase() {
-        'A' => &["𜸚𜸟𜸤", "𜸨𜸟𜸶", "𜸩 𜸩"],
+        'A' => &["𜸚𜸟𜸤", "𜸨𜸟𜸶", "𜸼 𜸼"],
         'B' => &["𜸛𜸟𜸤", "𜸨𜸟𜸷", "𜸽𜸟𜹃"],
-        'C' => &["𜸚𜸟𜸣", "𜸩  ", "𜸾𜸟𜸭"],
+        'C' => &["𜸚𜸟𜸥", "𜸩  ", "𜸾𜸟𜸥"],
         'D' => &["𜸛𜸟𜸤", "𜸩 𜸩", "𜸽𜸟𜹃"],
-        'E' => &["𜸛𜸟𜸜", "𜸨𜸟 ", "𜸽𜸟𜸼"],
-        'F' => &["𜸛𜸟𜸜", "𜸨𜸟 ", "𜸩  "],
-        'G' => &["𜸚𜸟𜸣", "𜸩 𜸧", "𜸾𜸟𜹃"],
-        'H' => &["𜸩 𜸩", "𜸨𜸟𜸶", "𜸩 𜸩"],
-        'I' => &["𜸜𜸠𜸜", " 𜸩 ", "𜸼𜹀𜸼"],
-        'J' => &["  𜸩", "  𜸩", "𜸾𜸟𜹃"],
-        'K' => &["𜸩 𜸫", "𜸩𜸯 ", "𜸩 𜸬"],
-        'L' => &["𜸩  ", "𜸩  ", "𜸽𜸟𜸼"],
-        'M' => &["𜸛𜸡𜸧", "𜸩𜸰𜸩", "𜸩 𜸩"],
-        'N' => &["𜸛𜸻𜸩", "𜸩𜸬𜸩", "𜸩 𜸩"],
+        'E' => &["𜸛𜸟𜸥", "𜸨𜸟 ", "𜸽𜸟𜸥"],
+        'F' => &["𜸛𜸟𜸥", "𜸨𜸟 ", "𜸼  "],
+        'G' => &["𜸚𜸟𜸥", "𜸩 𜸧", "𜸾𜸟𜹃"],
+        'H' => &["𜸜 𜸜", "𜸨𜸟𜸶", "𜸼 𜸼"],
+        'I' => &["𜸞𜸠𜸥", " 𜸩 ", "𜸞𜹀𜸥"],
+        'J' => &["  𜸜", "  𜸩", "𜸾𜸟𜹃"],
+        'K' => &["𜸜 𜸜", "𜸨𜸯𜸸", "𜸼 𜸼"],
+        'L' => &["𜸜  ", "𜸩  ", "𜸽𜸟𜸥"],
+        'M' => &["𜸝𜸡𜸦", "𜸩 𜸩", "𜸼 𜸼"],
+        'N' => &["𜸝𜸢𜸜", "𜸩𜸫𜸹", "𜸼 𜸼"],
         'O' => &["𜸚𜸟𜸤", "𜸩 𜸩", "𜸾𜸟𜹃"],
-        'P' => &["𜸛𜸟𜸤", "𜸨𜸟𜹃", "𜸩  "],
+        'P' => &["𜸛𜸟𜸤", "𜸨𜸟𜹃", "𜸼  "],
         'Q' => &["𜸚𜸟𜸤", "𜸩 𜸩", "𜸾𜸟𜹅"],
-        'R' => &["𜸛𜸟𜸤", "𜸨𜸟𜸷", "𜸩 𜸬"],
-        'S' => &["𜸚𜸟𜸣", "𜸮𜸟𜸤", "𜸭𜸟𜹃"],
-        'T' => &["𜸜𜸠𜸜", " 𜸩 ", " 𜸩 "],
-        'U' => &["𜸩 𜸩", "𜸩 𜸩", "𜸾𜸟𜹃"],
-        'V' => &["𜸩 𜸩", "𜸻 𜸫", " 𜹁 "],
-        'W' => &["𜸩 𜸩", "𜸩𜸱𜸩", "𜸽𜸟𜹄"],
-        'X' => &["𜸻 𜸫", " 𜸲 ", "𜸢 𜸬"],
-        'Y' => &["𜸻 𜸫", " 𜸳 ", " 𜸩 "],
-        'Z' => &["𜸜𜸟𜸧", " 𜸴 ", "𜸽𜸟𜸼"],
+        'R' => &["𜸛𜸟𜸤", "𜸨𜸟𜸷", "𜸼 𜸼"],
+        'S' => &["𜸚𜸟𜸥", "𜸾𜸟𜸤", "𜸞𜸟𜹃"],
+        'T' => &["𜸞𜸠𜸥", " 𜸩 ", " 𜸼 "],
+        'U' => &["𜸜 𜸜", "𜸩 𜸩", "𜸾𜸟𜹃"],
+        'V' => &["𜸜 𜸜", "𜸩 𜸩", "𜸫𜹁𜸻"],
+        'W' => &["𜸜 𜸜", "𜸩 𜸩", "𜸿𜹂𜹆"],
+        'X' => &["𜸜 𜸜", "𜸪𜸲𜸸", "𜸼 𜸼"],
+        'Y' => &["𜸜 𜸜", "𜸫𜸳𜸻", " 𜸼 "],
+        'Z' => &["𜸞𜸟𜸧", "𜸬𜸴𜸻", "𜸽𜸟𜸥"],
         '0' => &["𜸚𜸟𜸤", "𜸩 𜸩", "𜸾𜸟𜹃"],
-        '1' => &["𜸣𜸧 ", " 𜸩 ", "𜸼𜹀𜸼"],
-        '2' => &["𜸚𜸟𜸤", "𜸚𜸟𜹃", "𜸽𜸟𜸼"],
-        '3' => &["𜸜𜸟𜸤", " 𜸟𜸷", "𜸼𜸟𜹃"],
-        '4' => &["𜸩 𜸩", "𜸽𜸟𜸶", "  𜸩"],
-        '5' => &["𜸛𜸟𜸜", "𜸽𜸟𜸤", "𜸼𜸟𜹃"],
-        '6' => &["𜸚𜸟𜸣", "𜸨𜸟𜸤", "𜸾𜸟𜹃"],
-        '7' => &["𜸜𜸟𜸧", "  𜸫", " 𜸩 "],
+        '1' => &["𜸞𜸧 ", " 𜸩 ", "𜸞𜹀𜸥"],
+        '2' => &["𜸚𜸟𜸤", "𜸚𜸟𜹃", "𜸽𜸟𜸥"],
+        '3' => &["𜸞𜸟𜸤", " 𜸟𜸷", "𜸞𜸟𜹃"],
+        '4' => &["𜸜 𜸜", "𜸽𜸟𜸶", "  𜸼"],
+        '5' => &["𜸛𜸟𜸥", "𜸽𜸟𜸤", "𜸞𜸟𜹃"],
+        '6' => &["𜸚𜸟𜸥", "𜸨𜸟𜸤", "𜸾𜸟𜹃"],
+        '7' => &["𜸞𜸟𜸧", " 𜸵𜸻", " 𜸼 "],
         '8' => &["𜸚𜸟𜸤", "𜸮𜸟𜸷", "𜸾𜸟𜹃"],
-        '9' => &["𜸚𜸟𜸤", "𜸾𜸟𜸶", "𜸭𜸟𜹃"],
+        '9' => &["𜸚𜸟𜸤", "𜸾𜸟𜸶", "𜸞𜸟𜹃"],
         ':' => &["  ", "▄ ", "▀ "],
         '-' => &["   ", "𜸟𜸟𜸟", "   "],
         ' ' => &["  ", "  ", "  "],
@@ -1128,6 +1133,55 @@ mod tests {
                 style
             );
             assert_ne!(on[0], "12:34:56 PM", "{:?} should transform digits", style);
+        }
+
+        // Sup/sub clocks use inline-sized 1-cell dot separators (`˙` / `.`) that blink to spaces.
+        assert_eq!(
+            render_big_text_with_options(
+                "12:34:56",
+                BigFontStyle::Unicode(UnicodeFont::Superscript),
+                false
+            ),
+            vec!["¹²\u{02D9}³⁴\u{02D9}⁵⁶".to_string()]
+        );
+        assert_eq!(
+            render_big_text_with_options(
+                "12:34:56",
+                BigFontStyle::Unicode(UnicodeFont::Superscript),
+                true
+            ),
+            vec!["¹² ³⁴ ⁵⁶".to_string()]
+        );
+        assert_eq!(
+            render_big_text_with_options(
+                "12:34:56",
+                BigFontStyle::Unicode(UnicodeFont::Subscript),
+                false
+            ),
+            vec!["₁₂.₃₄.₅₆".to_string()]
+        );
+        assert_eq!(
+            render_big_text_with_options(
+                "12:34:56",
+                BigFontStyle::Unicode(UnicodeFont::Subscript),
+                true
+            ),
+            vec!["₁₂ ₃₄ ₅₆".to_string()]
+        );
+
+        // Retro open-bottom stems use baseline-aligned `U+1CE3C` (never full-height `U+1CE29`).
+        for ch in "AFHKMNPRTY47".chars() {
+            let rows = render_big_text(&ch.to_string(), BigFontStyle::Retro);
+            assert!(
+                !rows[2].contains('\u{1CE29}'),
+                "Retro char {:?} bottom row must not use full-height U+1CE29",
+                ch
+            );
+            assert!(
+                rows[2].contains('\u{1CE3C}'),
+                "Retro char {:?} bottom row should use shortened stem U+1CE3C",
+                ch
+            );
         }
 
         // Bare-TTY degrade when unicode_fonts_enabled() is false.
