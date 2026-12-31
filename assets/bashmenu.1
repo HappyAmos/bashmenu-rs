@@ -909,7 +909,7 @@ including \fImodal-clock.html\fR, \fImodal-datepicker.html\fR,
 are blocked for safety and render performance; \fBfont\fR/\fBstyle\fR), and
 \fB<object type="spinner" />\fR (\fBstyle\fR, \fBlabel\fR, \fBalign\fR, \fBtoken\fR),
 with clocks and banners powered by a big-font engine (9 built-in styles: \fBsystem\fR, \fBmini\fR, \fBthin\fR, \fBretro\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR,
-\fBtall\fR, plus all 27 single-row Unicode font styles; \fBretro\fR degrades to \fBthin\fR and Unicode styles to plain text on bare Linux TTYs without TTF) with automatic responsive fallback (stepping fonts taller than 3 rows down to \fBmini\fR at height 3, and falling back to plain single-line text below 3 rows). In \fImenu*.html\fR layouts,
+\fBtall\fR, plus all 27 single-row Unicode font styles; see \fIassets/docs/fonts.md\fR; \fBretro\fR degrades to \fBthin\fR and Unicode styles to plain text on bare Linux TTYs without TTF) with automatic responsive fallback (stepping fonts taller than 3 rows down to \fBmini\fR at height 3, and falling back to plain single-line text below 3 rows). In \fImenu*.html\fR layouts,
 \fB<head><title>...</title></head>\fR is HTML document metadata only (not
 rendered on screen); use \fB<object type="banner" text="{menu.title}" />\fR or
 static \fB<td>...</td>\fR cells inside \fB<tbody>\fR to render dynamic headers
@@ -1607,7 +1607,7 @@ Applies one of 27 single-codepoint Unicode font styles: Math Alphanumeric
 \fBparen\fR, \fBflip\fR, \fBbraille\fR, \fBrunic\fR), and Legacy Computing
 (\fBoutlined\fR, \fBsegmented\fR; note that \fB7seg\fR maps to \fBsegmented\fR
 in \fB[font=...]\fR/\fB<font>\fR and to 4-row \fBled\fR in clock/banner
-widgets), plus common aliases (see \fIassets/docs/macros.md\fR). Covered by
+widgets), plus common aliases (see \fIassets/docs/fonts.md\fR). Covered by
 bundled SIL OFL 1.1 \fIBabelStonePseudographica\fR and \fIFairfaxHD\fR
 (\fBU+1FB00\-U+1FBFF\fR and \fBU+1CC00\-U+1CEBF\fR, including Large Type
 Pieces \fBU+1CE1A\-U+1CE50\fR used by the 3-row \fBretro\fR big font). Measures double-width \fBwide\fR text and

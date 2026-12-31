@@ -737,8 +737,9 @@ crates/
 
 For full architectural details, see [ARCHITECTURE.md](ARCHITECTURE.md).  
 For the complete user manual, tool guides, HTML layout reference, and
-specifications, see the [BashMenu Documentation](assets/docs/index.md) and
-[HTML Layouts Reference](assets/docs/layouts.md).
+specifications, see the [BashMenu Documentation](assets/docs/index.md),
+[HTML Layouts Reference](assets/docs/layouts.md), and
+[Fonts Reference](assets/docs/fonts.md).
 
 ---
 
