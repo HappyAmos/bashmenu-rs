@@ -100,9 +100,10 @@ wizard; also skipped with \fB\-\-binaries\-only\fR),
 builds), and \fB\-d\fR/\fB\-\-debug\fR. On Linux/BSD, also symlinks
 \fI${XDG_DATA_HOME:\-$HOME/.local/share}/fonts/bashmenu\fR to
 \fI~/.config/bashmenu/fonts\fR and runs \fBfc\-cache \-f\fR so GUI terminals
-automatically pick up bundled \fIJuliaMono\fR and
-\fIJetBrainsMonoNerdFontMono\fR Unicode fallbacks (skipping if a non-symlink
-already exists). Before printing the final installation summary (including
+automatically pick up bundled \fIJuliaMono\fR,
+\fIJetBrainsMonoNerdFontMono\fR, \fIBabelStonePseudographica\fR, and
+\fIFairfaxHD\fR Unicode and Legacy Computing fallbacks (skipping if a
+non-symlink already exists). Before printing the final installation summary (including
 during \fB\-\-binaries\-only\fR and \fBbm \-\-update \-\-force\-binary\fR),
 \fIinstall.sh\fR runs an interactive per-file \fB[y/N/d]\fR review (default
 \fBNo\fR) for any files staged under
@@ -632,7 +633,7 @@ Collapse or expand collapsible token tree category nodes (Theme:, Layouts:, Widg
 Jump to first/last visible row or scroll by 5 rows.
 .TP
 .B ENTER, SPACE
-Toggle selected category node (or \fBTinted (N):\fR / \fB<clock-id>\fR / \fB<plugin-id>\fR sub-group), toggle boolean options (such as \fBTint Borders\fR) or \fBBackground Renderer\fR (\fBFull Pixel\fR / \fBANSI\fR on \fBImage\fR and \fBGradient\fR themes), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), cycle \fBWidgets:\fR clock overrides (\fBFormat\fR, \fBSeconds\fR, \fBBlink\fR, \fBFont\fR, \fBDate\fR, \fBAlign\fR, \fBColor Token\fR) or open the inline input modal for \fBTimezone\fR, edit \fBWidgets:\fR plugin attributes (Color Picker for \fBtint-color\fR, preset cycling for \fBtint\fR/\fBtint-borders\fR/\fBtoken\fR/\fBalign\fR/\fBborder\fR, input modal for other attributes such as \fBheight\fR or \fBrefresh\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
+Toggle selected category node (or \fBTinted (N):\fR / \fB<clock-id>\fR / \fB<plugin-id>\fR sub-group), toggle boolean options (such as \fBTint Borders\fR) or \fBBackground Renderer\fR (\fBFull Pixel\fR / \fBANSI\fR on \fBImage\fR and \fBGradient\fR themes), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), cycle \fBWidgets:\fR clock overrides (\fBFormat\fR, \fBSeconds\fR, \fBBlink\fR, \fBFont\fR, \fBDate\fR, \fBDate Font\fR, \fBAlign\fR, \fBColor Token\fR) or open the inline input modal for \fBTimezone\fR, edit \fBWidgets:\fR plugin attributes (Color Picker for \fBtint-color\fR, preset cycling for \fBtint\fR/\fBtint-borders\fR/\fBtoken\fR/\fBalign\fR/\fBborder\fR, input modal for other attributes such as \fBheight\fR or \fBrefresh\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
 .TP
 .B +, =, -, _
 Step the selected \fB<id> Opacity\fR tint entry up (\fB+\fR/\fB=\fR) or down (\fB-\fR/\fB_\fR) by 5 percentage points, or toggle \fBBackground Renderer\fR between \fBFull Pixel\fR and \fBANSI\fR.
@@ -903,7 +904,7 @@ validate across 22 layout families (7 app layouts and 15 modal layouts,
 including \fImodal-clock.html\fR, \fImodal-datepicker.html\fR,
 \fImodal-timepicker.html\fR, and \fImodal-datetimepicker.html\fR) and support \fB<object type="clock" />\fR
 (\fBid\fR defaulting to \fIclock\fR / \fIclock_2\fR..., \fBfont\fR/\fBstyle\fR, \fBformat="12h|24h"\fR, \fBseconds\fR, \fBblink\fR,
-\fBdate\fR, \fBtimezone\fR), \fB<object type="banner" />\fR (\fBtext\fR/\fBdata\fR with
+\fBdate\fR, \fBdate\-font\fR (\fIplain\fR/\fIsystem\fR/\fInormal\fR/\fIdefault\fR/\fInone\fR or any of the 27 Unicode font names/aliases; degrades to plain text on bare TTY without TTF or when wider than the cell; \fBsup\fR omits commas, and \fBsup\fR/\fBsub\fR time separators use inline-sized \fI˙\fR [\fIU+02D9\fR] or \fI.\fR), \fBtimezone\fR), \fB<object type="banner" />\fR (\fBtext\fR/\fBdata\fR with
 \fI{locale.<key>}\fR, \fI{menu.*}\fR, and safe placeholder expansion—\fI{command:...}\fR/\fI{cmd:...}\fR
 are blocked for safety and render performance; \fBfont\fR/\fBstyle\fR), and
 \fB<object type="spinner" />\fR (\fBstyle\fR, \fBlabel\fR, \fBalign\fR, \fBtoken\fR),
@@ -1671,7 +1672,7 @@ and \fBborder_vertical\fR as shorthands), \fBborder_top_left\fR,
 \fBgutter_top_tee\fR, \fBgutter_bottom_tee\fR, \fBtitle_left_cap\fR,
 \fBtitle_right_cap\fR, and \fBshadow_char\fR.
 Omitted keys fall back to standard single-line box drawing characters.
-Themes also support \fBtint_borders: true|false\fR (default \fBtrue\fR) to control globally whether HTML layout \fBtint\fR overlays cover border glyphs or only the interior, per-ID \fBtints.<id>\fR overrides (\fBopacity\fR, \fBcolor\fR, \fBtint_borders\fR) that win over HTML \fBtint\fR / \fBtint-opacity\fR / \fBtint-color\fR attributes, \fBwidget-clocks.<id>\fR overrides (\fBformat\fR, \fBseconds\fR, \fBblink\fR, \fBfont\fR, \fBdate\fR, \fBalign\fR, \fBcolor-token\fR, \fBtimezone\fR, \fBlabel\fR, \fBshow-timezone\fR, \fBlabel-pos\fR) that win over HTML \fB<object type="clock" />\fR attributes (including \fBtoken\fR / \fBcolor-token\fR), and \fBwidget-plugins.<id>\fR overrides winning over HTML plugin fragment \fB<div>\fR attributes.
+Themes also support \fBtint_borders: true|false\fR (default \fBtrue\fR) to control globally whether HTML layout \fBtint\fR overlays cover border glyphs or only the interior, per-ID \fBtints.<id>\fR overrides (\fBopacity\fR, \fBcolor\fR, \fBtint_borders\fR) that win over HTML \fBtint\fR / \fBtint-opacity\fR / \fBtint-color\fR attributes, \fBwidget-clocks.<id>\fR overrides (\fBformat\fR, \fBseconds\fR, \fBblink\fR, \fBfont\fR, \fBdate\fR, \fBdate\-font\fR, \fBalign\fR, \fBcolor-token\fR, \fBtimezone\fR, \fBlabel\fR, \fBshow-timezone\fR, \fBlabel-pos\fR) that win over HTML \fB<object type="clock" />\fR attributes (including \fBtoken\fR / \fBcolor-token\fR), and \fBwidget-plugins.<id>\fR overrides winning over HTML plugin fragment \fB<div>\fR attributes.
 Divider styles are defined in \fBbashmenu.themes\fR (falling back to {ascii:196}) and outer window borders never override dividers. Dividers only appear in a menu if declared as an option in bashmenu.mnu. Dividers of length \fB{window_width}\fR render within standard margins with vertical borders and no tees; dividers of length \fB{screen_width}\fR run border to border using left and right tees without margins.
 .PP
 .B Toast Notification Style (toast:):

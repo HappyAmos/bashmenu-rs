@@ -831,7 +831,9 @@ impl ClockModal {
                         let raw_date = now.format_date_line();
                         let d = match self.state.font {
                             BigFontStyle::Unicode(uf) if unicode_fonts_enabled() => {
-                                let styled = uf.transform(&raw_date);
+                                let styled = crate::big_font::format_clock_date_with_unicode_font(
+                                    &raw_date, uf,
+                                );
                                 if UnicodeWidthStr::width(styled.as_str()) <= w {
                                     styled
                                 } else {

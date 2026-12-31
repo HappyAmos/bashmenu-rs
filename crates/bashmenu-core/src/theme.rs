@@ -667,13 +667,17 @@ pub struct WidgetClockConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blink: Option<bool>,
 
-    /// Font style name (`"system"`, `"mini"`, `"thin"`, `"led"`, `"led-bold"`, `"block"`, `"compact"`, `"tall"`).
+    /// Font style name (`"system"`, `"mini"`, `"thin"`, `"retro"`, `"led"`, `"led-bold"`, `"block"`, `"compact"`, `"tall"`, or any single-row Unicode font).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
 
     /// Whether to display the date line underneath the clock (`true`/`false`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<bool>,
+
+    /// Optional single-row Unicode font for the clock date line (`"plain"` or any Unicode font name).
+    #[serde(rename = "date-font", skip_serializing_if = "Option::is_none")]
+    pub date_font: Option<String>,
 
     /// Horizontal alignment (`"left"`, `"center"`, `"right"`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -713,6 +717,7 @@ impl WidgetClockConfig {
             && self.blink.is_none()
             && self.font.is_none()
             && self.date.is_none()
+            && self.date_font.is_none()
             && self.align.is_none()
             && self.color_token.is_none()
             && self.timezone.is_none()

@@ -905,6 +905,7 @@ pub fn parse_layout_template_with_dirs(
                         "seconds",
                         "blink",
                         "date",
+                        "date-font",
                         "timezone",
                         "label",
                         "show-timezone",
@@ -922,6 +923,13 @@ pub fn parse_layout_template_with_dirs(
                             if ClockLabelPos::parse(raw_pos).is_none() {
                                 return Err(LayoutParseError::new(format!(
                                     "invalid label-pos attribute on <object type=\"clock\">: '{raw_pos}' (expected inline, top, bottom, left, right, start, or end)"
+                                )));
+                            }
+                        }
+                        if let Some(raw_df) = obj_attrs.get("date-font") {
+                            if crate::big_font::parse_clock_date_font(raw_df).is_none() {
+                                return Err(LayoutParseError::new(format!(
+                                    "invalid date-font attribute on <object type=\"clock\">: '{raw_df}' (expected plain or a valid Unicode font name)"
                                 )));
                             }
                         }

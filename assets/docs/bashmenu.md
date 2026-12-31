@@ -320,6 +320,10 @@ layout. Press `Tab` / `Shift+Tab` (or click a tab) to switch modes:
   `sup`, `sub`, `circled`, `bubble-dark` / alias `circled-dark`, `flip`,
   `braille`, `outlined`, `segmented`). On bare Linux TTYs without `/dev/fb0`
   TTF, `retro` degrades to `thin` and Unicode styles degrade to plain text.
+  In `sup` and `sub` clocks, time separators render as inline-sized `˙`
+  (`U+02D9`) or `.` instead of oversized `:`, and `sup` date lines omit commas
+  (layout clocks can also style the date line independently with `date-font`;
+  see [widgets.md](widgets.md#clock-object)).
   All 27 Unicode font styles are accepted in HTML layouts and
   `bashmenu.themes`. Press `Ctrl+C` or `c` to copy the active readout to the
   clipboard, and `Esc` or `q` (or `[X]`) to close the modal. Active

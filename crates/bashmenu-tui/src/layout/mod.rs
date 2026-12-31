@@ -1724,6 +1724,7 @@ struct ResolvedClockSettings<'a> {
     blink: bool,
     font: crate::big_font::BigFontStyle,
     show_date: bool,
+    date_font: Option<crate::unicode_font::UnicodeFont>,
     align: bashmenu_core::Align,
     align_explicit: bool,
     color_token: Option<&'a str>,
@@ -1829,6 +1830,11 @@ fn resolve_clock_settings<'a>(
             .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
             .unwrap_or(false)
     });
+    let date_font = wc
+        .and_then(|c| c.date_font.as_deref())
+        .or_else(|| cell.object_attrs.get("date-font").map(String::as_str))
+        .and_then(crate::big_font::parse_clock_date_font)
+        .flatten();
     let theme_align = wc
         .and_then(|c| c.align.as_deref())
         .and_then(parse_clock_align_str);
@@ -1886,6 +1892,7 @@ fn resolve_clock_settings<'a>(
         blink,
         font,
         show_date,
+        date_font,
         align,
         align_explicit,
         color_token,
@@ -2204,8 +2211,14 @@ pub fn natural_cell_content_width_with_styles(
                 .map(|s| UnicodeWidthStr::width(s) as u16)
                 .unwrap_or(0);
             let date_w = if clock.show_date {
-                let date_line =
+                let raw_date =
                     bashmenu_core::current_clock_in_timezone(clock.timezone).format_date_line();
+                let date_line = match clock.date_font {
+                    Some(uf) if crate::unicode_font::unicode_fonts_enabled() => {
+                        crate::big_font::format_clock_date_with_unicode_font(&raw_date, uf)
+                    }
+                    _ => raw_date,
+                };
                 let base_w = (UnicodeWidthStr::width(date_line.as_str()) as u16).max(24);
                 if label_w > 0 && clock.label_pos == ClockLabelPos::Inline {
                     base_w.saturating_add(3).saturating_add(label_w)
@@ -3132,27 +3145,44 @@ fn render_big_object_cell(
             if date_rows == 1 {
                 let date_y = digits_y + lines.len() as u16;
                 if date_y < clock_area.y + clock_area.height {
+                    let style_date = |raw: String, max_w: usize| -> String {
+                        if let Some(uf) = clock.date_font {
+                            if crate::unicode_font::unicode_fonts_enabled() {
+                                let styled =
+                                    crate::big_font::format_clock_date_with_unicode_font(&raw, uf);
+                                if UnicodeWidthStr::width(styled.as_str()) <= max_w {
+                                    return styled;
+                                }
+                            }
+                        }
+                        raw
+                    };
+                    let max_w = clock_area.width as usize;
                     let line_text = match (
                         clock.show_date,
                         label_text.as_deref(),
                         effective_pos == ClockLabelPos::Inline,
                     ) {
                         (true, Some(lbl), true) => {
-                            let full = format!("{} • {lbl}", now.format_date_line());
-                            if UnicodeWidthStr::width(full.as_str()) <= clock_area.width as usize {
+                            let sep_lbl_w =
+                                UnicodeWidthStr::width(" • ") + UnicodeWidthStr::width(lbl);
+                            let avail_date_w = max_w.saturating_sub(sep_lbl_w);
+                            let full_date = style_date(now.format_date_line(), avail_date_w);
+                            let full = format!("{full_date} • {lbl}");
+                            if UnicodeWidthStr::width(full.as_str()) <= max_w {
                                 full
                             } else {
-                                let short = format!("{} • {lbl}", now.format_short_date_line());
-                                if UnicodeWidthStr::width(short.as_str())
-                                    <= clock_area.width as usize
-                                {
+                                let short_date =
+                                    style_date(now.format_short_date_line(), avail_date_w);
+                                let short = format!("{short_date} • {lbl}");
+                                if UnicodeWidthStr::width(short.as_str()) <= max_w {
                                     short
                                 } else {
                                     lbl.to_string()
                                 }
                             }
                         }
-                        (true, _, _) => now.format_date_line(),
+                        (true, _, _) => style_date(now.format_date_line(), max_w),
                         (false, Some(lbl), true) => lbl.to_string(),
                         (false, _, _) => String::new(),
                     };
@@ -6583,6 +6613,87 @@ mod note_layout_tests {
             <tbody id="menu"><tr data-for="item"><td data-slot="label"></td></tr></tbody>
         </table></body></html>"#;
         assert!(validate_menu_layout_html("bad-show", bad_show).is_err());
+
+        let bad_date_font = r#"<!DOCTYPE html><html><body><table>
+            <tbody id="clock"><tr><td><object type="clock" date="true" date-font="comic-sans" /></td></tr></tbody>
+            <tbody id="menu"><tr data-for="item"><td data-slot="label"></td></tr></tbody>
+        </table></body></html>"#;
+        assert!(validate_menu_layout_html("bad-date-font", bad_date_font).is_err());
+
+        // Valid `date-font` parses into `ClockWidgetMeta` and styles the rendered date line.
+        {
+            let _lock = crate::unicode_font::UNICODE_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            struct ResetGuard;
+            impl Drop for ResetGuard {
+                fn drop(&mut self) {
+                    crate::unicode_font::set_unicode_fonts_override(None);
+                }
+            }
+            let _guard = ResetGuard;
+            crate::unicode_font::set_unicode_fonts_override(Some(true));
+
+            let df_html = r#"<!DOCTYPE html><html><body><table>
+                <tbody id="c1"><tr><td><object id="c_sup" type="clock" font="system" date="true" date-font="sup" /></td></tr></tbody>
+                <tbody id="menu"><tr data-for="item"><td data-slot="label"></td></tr></tbody>
+            </table></body></html>"#;
+            let df_tpl = validate_menu_layout_html("date-font-ok", df_html).unwrap();
+            let df_clocks = df_tpl.clock_widgets();
+            assert_eq!(df_clocks[0].default_date_font, "sup");
+
+            let c1_sec = df_tpl.section_by_id("c1").unwrap();
+            let df_styles = ResolvedThemeStyles::default();
+            let mut buf_df =
+                ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 48, 2));
+            render_generic_layout_section_with_context(
+                ratatui::layout::Rect::new(0, 0, 48, 2),
+                c1_sec,
+                bashmenu_core::TextDir::Ltr,
+                &df_styles,
+                None,
+                &mut buf_df,
+            );
+            let date_row: String = (0..48).map(|x| buf_df[(x, 1)].symbol()).collect();
+            assert!(
+                !date_row.contains(','),
+                "sup clock date-font should drop commas: {date_row:?}"
+            );
+            assert!(
+                date_row.chars().any(|c| "⁰¹²³⁴⁵⁶⁷⁸⁹".contains(c)),
+                "sup clock date-font should render superscript digits: {date_row:?}"
+            );
+
+            // `date-font="wide"` widens `width="auto"` clock cells so fullwidth dates don't downgrade.
+            let wide_html = r#"<!DOCTYPE html><html><body><table>
+                <tbody id="c1"><tr><td><object id="c_wide" type="clock" font="system" date="true" date-font="wide" /></td></tr></tbody>
+                <tbody id="menu"><tr data-for="item"><td data-slot="label"></td></tr></tbody>
+            </table></body></html>"#;
+            let wide_tpl = validate_menu_layout_html("date-font-wide", wide_html).unwrap();
+            let SectionKind::TableBody(sup_rows) = &df_tpl.section_by_id("c1").unwrap().kind else {
+                panic!("expected TableBody");
+            };
+            let SectionKind::TableBody(wide_rows) = &wide_tpl.section_by_id("c1").unwrap().kind
+            else {
+                panic!("expected TableBody");
+            };
+            let sup_w = natural_cell_content_width_with_styles(
+                &sup_rows[0].cells[0],
+                None,
+                Some(&df_styles),
+            )
+            .unwrap();
+            let wide_w = natural_cell_content_width_with_styles(
+                &wide_rows[0].cells[0],
+                None,
+                Some(&df_styles),
+            )
+            .unwrap();
+            assert!(
+                wide_w > sup_w,
+                "wide date-font ({wide_w}) should widen auto clock cell beyond single-width ({sup_w})"
+            );
+        }
 
         // ClockWidgetMeta captures label, show-timezone, and label-pos
         let html = r#"<!DOCTYPE html><html><body><table>

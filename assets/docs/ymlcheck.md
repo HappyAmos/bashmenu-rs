@@ -100,7 +100,8 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
   and `8` color tiers, valid base and activity-override token names, color
   ranges, `window` border keys, `background.renderer` (`pixel`, `ansi`, or
   `auto`), `toast.style`, `widget-clocks.<id>` settings (`format`, `font`
-  including all 9 big fonts and 27 Unicode fonts, `align`, `color-token`,
+  including all 9 big fonts and 27 Unicode fonts, `date-font` (`plain` or any
+  of the 27 Unicode fonts), `align`, `color-token`,
   `timezone`, `label`, `show-timezone`, and `label-pos`), and `widget-plugins.<id>` attributes
   (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`,
   `tint-borders`, `refresh`, and `align`).
@@ -128,8 +129,9 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
   invalid or
   contradictory `border="..."` attributes (including on
   `<object type="plugin" ... />`), malformed `padding="..."` values (1, 2, or
-  4 integers separated by whitespace, `,`, or `;`), and invalid clock `label`,
-  `show-timezone`, or `label-pos` settings. See [layouts.md](layouts.md).
+  4 integers separated by whitespace, `,`, or `;`), and invalid clock
+  `date-font`, `label`, `show-timezone`, or `label-pos` settings. See
+  [layouts.md](layouts.md).
 - **`-i` / `--imh` (aliases `--imarkdown`, `--ihtml`):** Validates Interactive
   Markdown/HTML (`[IMH]`) documents in two passes (see [imh.md](imh.md)):
   - **Native zero-dependency pass (always on):** Checks YAML frontmatter syntax

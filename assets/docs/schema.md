@@ -297,7 +297,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `status_gutter` | string | Optional per-theme status gutter template (supports placeholders like `{theme}`, `{user}`, `{battery}`, `{date_time_24_short}`, and BBCode; `""` hides the gutter for that theme). Precedence: active theme `status_gutter` > legacy `settings.status_gutter` in `bashmenu.yml` > built-in `DEFAULT_STATUS_GUTTER`. Pressing `F7` in `bashmenu` writes directly to the active theme (falling back to `bashmenu.yml` only for built-in `[ default ]`). |
 | `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`true` by default). |
 | `tints` | map | Per-ID HTML tint overrides (`<id>: { opacity, color, tint_borders }`). |
-| `widget-clocks` | map | Per-theme `<object type="clock" />` overrides keyed by clock ID (`<id>: { format, seconds, blink, font, date, align, color-token, timezone, label, show-timezone, label-pos }`). |
+| `widget-clocks` | map | Per-theme `<object type="clock" />` overrides keyed by clock ID (`<id>: { format, seconds, blink, font, date, date-font, align, color-token, timezone, label, show-timezone, label-pos }`). |
 | `widget-plugins` | map | Per-theme `<object type="plugin" />` overrides keyed by plugin ID (`<id>: { <attr>: <value> }`). |
 | `marquee` | map | `{ char: "•", gap: 5 }`. |
 | `divider` | map | `{ char: "─", length: "{window_width}" }`. |
@@ -337,6 +337,7 @@ defaults:
 | `blink` | bool | `true` | Blink `:` separators on odd seconds. |
 | `font` | string | `"led"` | Any of the 9 big fonts (`system`, `mini`, `thin`, `retro`, `led`, `led-bold`, `block`, `compact`, `tall`) or 27 single-row Unicode font names/aliases (`retro` degrades to `thin` and Unicode styles to plain text on bare TTY without TTF; `7seg` maps to 4-row `led`). |
 | `date` | bool | `false` | Show date line below clock digits. |
+| `date-font` | string | `"plain"` | Independent single-row font for the date line: `"plain"` (aliases `"system"`, `"normal"`, `"default"`, `"none"`) or any of the 27 Unicode font names/aliases (degrades to plain text on bare TTY without TTF or if wider than the cell; `sup` omits commas). |
 | `align` | string | `"left"` | Horizontal alignment (`left`, `center`, `right`, `start`, `end`). |
 | `color-token` | string | `"accent"` | Layout/theme color token name (`accent`, `title`, `text`, etc.). |
 | `timezone` | string | `"local"` | `local` / `auto`, fixed UTC offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`), or IANA zone name (e.g., `America/New_York`, recommended for automatic DST transitions). |

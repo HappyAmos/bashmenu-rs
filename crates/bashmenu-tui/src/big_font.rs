@@ -141,6 +141,32 @@ impl BigFontStyle {
     }
 }
 
+/// Parses a `<object type="clock" date-font="..." />` or `widget-clocks.<id>.date-font` value.
+///
+/// Returns `Some(None)` for explicit plain text (`"plain"`, `"system"`, `"normal"`, `"default"`,
+/// `"none"`), `Some(Some(uf))` for any of the 27 [`UnicodeFont`] names/aliases, or `None` if
+/// unrecognized.
+pub fn parse_clock_date_font(name: &str) -> Option<Option<UnicodeFont>> {
+    let trimmed = name.trim().trim_matches('"').trim_matches('\'');
+    match trimmed.to_ascii_lowercase().as_str() {
+        "plain" | "system" | "normal" | "default" | "none" => Some(None),
+        _ => UnicodeFont::parse(trimmed).map(Some),
+    }
+}
+
+/// Styles a clock date line with a single-row [`UnicodeFont`].
+///
+/// For [`UnicodeFont::Superscript`], commas are removed (`", "` -> `"  "`, stray `","` stripped)
+/// so baseline commas do not hang beneath raised superscript letters.
+pub fn format_clock_date_with_unicode_font(raw_date: &str, uf: UnicodeFont) -> String {
+    if uf == UnicodeFont::Superscript {
+        let cleaned = raw_date.replace(", ", "  ").replace(',', "");
+        uf.transform(&cleaned)
+    } else {
+        uf.transform(raw_date)
+    }
+}
+
 /// Resolves `{locale.<key>}` tokens in a banner `text="..."` string using the
 /// active `bashmenu_core::i18n` catalog. Unknown tokens are left intact.
 pub fn resolve_banner_text(raw: &str) -> String {
@@ -1168,6 +1194,37 @@ mod tests {
             ),
             vec!["₁₂ ₃₄ ₅₆".to_string()]
         );
+
+        // `sup` clock dates drop commas so baseline `,` never hangs beneath raised text;
+        // other Unicode fonts keep commas intact, and `parse_clock_date_font` accepts plain + all 27.
+        assert_eq!(
+            format_clock_date_with_unicode_font(
+                "Thursday, December 31, 2026",
+                UnicodeFont::Superscript
+            ),
+            UnicodeFont::Superscript.transform("Thursday  December 31  2026")
+        );
+        assert!(!format_clock_date_with_unicode_font(
+            "Thursday, December 31, 2026",
+            UnicodeFont::Superscript
+        )
+        .contains(','));
+        assert!(format_clock_date_with_unicode_font(
+            "Thursday, December 31, 2026",
+            UnicodeFont::SmallCaps
+        )
+        .contains(','));
+        assert_eq!(parse_clock_date_font("plain"), Some(None));
+        assert_eq!(parse_clock_date_font("system"), Some(None));
+        assert_eq!(
+            parse_clock_date_font("smallcaps"),
+            Some(Some(UnicodeFont::SmallCaps))
+        );
+        assert_eq!(
+            parse_clock_date_font("outlined"),
+            Some(Some(UnicodeFont::Outlined))
+        );
+        assert_eq!(parse_clock_date_font("not-a-font"), None);
 
         // Retro open-bottom stems use baseline-aligned `U+1CE3C` (never full-height `U+1CE29`).
         for ch in "AFHKMNPRTY47".chars() {

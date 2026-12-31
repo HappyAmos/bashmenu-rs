@@ -668,6 +668,8 @@ pub struct ClockWidgetMeta {
     pub default_font: String,
     /// HTML default date line visibility (`true`/`false`).
     pub default_date: bool,
+    /// HTML default date line font (`"plain"` or a canonical `UnicodeFont` name).
+    pub default_date_font: String,
     /// HTML default horizontal alignment (`"left"`, `"center"`, `"right"`).
     pub default_align: String,
     /// HTML default color token name (e.g., `"accent"`, `"title"`).
@@ -934,6 +936,13 @@ impl LayoutTemplate {
                                         )
                                     })
                                     .unwrap_or(false);
+                                let default_date_font = cell
+                                    .object_attrs
+                                    .get("date-font")
+                                    .and_then(|s| crate::big_font::parse_clock_date_font(s))
+                                    .flatten()
+                                    .map(|uf| uf.name().to_string())
+                                    .unwrap_or_else(|| "plain".to_string());
                                 let default_align = match cell.align {
                                     Align::Center => "center",
                                     Align::Right | Align::End => "right",
@@ -982,6 +991,7 @@ impl LayoutTemplate {
                                     default_blink,
                                     default_font,
                                     default_date,
+                                    default_date_font,
                                     default_align,
                                     default_color_token,
                                     default_timezone,

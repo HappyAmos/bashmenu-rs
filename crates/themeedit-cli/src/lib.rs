@@ -3192,6 +3192,7 @@ impl ThemeEditorState {
                         default_blink: true,
                         default_font: "led".to_string(),
                         default_date: false,
+                        default_date_font: "plain".to_string(),
                         default_align: "left".to_string(),
                         default_color_token: "accent".to_string(),
                         default_timezone: None,
@@ -3257,6 +3258,7 @@ impl ThemeEditorState {
                 ("Blink", "blink"),
                 ("Font", "font"),
                 ("Date", "date"),
+                ("Date Font", "date-font"),
                 ("Align", "align"),
                 ("Color Token", "color-token"),
                 ("Timezone", "timezone"),
@@ -3653,6 +3655,7 @@ impl ThemeEditorState {
             "blink" => wc.blink.map(|b| b.to_string()),
             "font" => wc.font.clone(),
             "date" => wc.date.map(|b| b.to_string()),
+            "date-font" => wc.date_font.clone(),
             "align" => wc.align.clone(),
             "color-token" => wc.color_token.clone(),
             "timezone" => wc.timezone.clone(),
@@ -3673,6 +3676,7 @@ impl ThemeEditorState {
             "blink" => Some(cw.default_blink.to_string()),
             "font" => Some(cw.default_font.clone()),
             "date" => Some(cw.default_date.to_string()),
+            "date-font" => Some(cw.default_date_font.clone()),
             "align" => Some(cw.default_align.clone()),
             "color-token" => Some(cw.default_color_token.clone()),
             "timezone" => Some(
@@ -3713,6 +3717,7 @@ impl ThemeEditorState {
                     "blink" => entry.blink = parse_bool_opt(v),
                     "font" => entry.font = Some(v.to_string()),
                     "date" => entry.date = parse_bool_opt(v),
+                    "date-font" => entry.date_font = Some(v.to_string()),
                     "align" => entry.align = Some(v.to_string()),
                     "color-token" => entry.color_token = Some(v.to_string()),
                     "timezone" => entry.timezone = Some(v.to_string()),
@@ -3738,6 +3743,7 @@ impl ThemeEditorState {
                             "blink" => entry.blink = None,
                             "font" => entry.font = None,
                             "date" => entry.date = None,
+                            "date-font" => entry.date_font = None,
                             "align" => entry.align = None,
                             "color-token" => entry.color_token = None,
                             "timezone" => entry.timezone = None,
@@ -3810,6 +3816,16 @@ impl ThemeEditorState {
                 cycle_list(&clock_fonts, "led")
             }
             "date" => cycle_bool(false),
+            "date-font" => {
+                let date_fonts: Vec<&'static str> = std::iter::once("plain")
+                    .chain(
+                        bashmenu_tui::unicode_font::UnicodeFont::ALL
+                            .iter()
+                            .map(|u| u.name()),
+                    )
+                    .collect();
+                cycle_list(&date_fonts, "plain")
+            }
             "align" => cycle_list(&["left", "center", "right"], "left"),
             "color-token" => cycle_list(
                 &[
@@ -6635,6 +6651,7 @@ mod tint_ui_tests {
             "blink",
             "font",
             "date",
+            "date-font",
             "align",
             "color-token",
         ] {
@@ -6653,17 +6670,19 @@ mod tint_ui_tests {
         assert_eq!(wc.blink, Some(true));
         assert_eq!(wc.font.as_deref(), Some("led-bold"));
         assert_eq!(wc.date, Some(false));
+        assert_eq!(wc.date_font.as_deref(), Some("serif-bold"));
         assert_eq!(wc.align.as_deref(), Some("right"));
         assert_eq!(wc.color_token.as_deref(), Some("text"));
         assert_eq!(wc.timezone.as_deref(), Some("UTC-5"));
 
-        // Resetting all 8 fields prunes `widget_clocks` back to `None`
+        // Resetting all 9 fields prunes `widget_clocks` back to `None`
         for attr in [
             "format",
             "seconds",
             "blink",
             "font",
             "date",
+            "date-font",
             "align",
             "color-token",
             "timezone",

@@ -629,6 +629,14 @@ fn validate_theme_file(path: &Path) -> bool {
                         ));
                     }
                 }
+                if let Some(df) = &wc.date_font {
+                    if bashmenu_tui::big_font::parse_clock_date_font(df).is_none() {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.date-font': Unknown date-font '{}' (expected plain or a valid Unicode font name)",
+                            name, clock_id, df
+                        ));
+                    }
+                }
                 if let Some(align) = &wc.align {
                     let norm = align.trim().to_ascii_lowercase();
                     if !matches!(

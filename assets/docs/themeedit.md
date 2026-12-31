@@ -182,8 +182,10 @@ stays blank for non-color tokens or category headings.
     `mini`, `thin`, `retro`, `led`, `led-bold`, `block`, `compact`, `tall`
     plus 11 digit-capable Unicode styles `double`, `wide`, `serif-bold`,
     `sup`, `sub`, `circled`, `bubble-dark` (alias `circled-dark`), `flip`,
-    `braille`, `outlined`, `segmented`), `Date` (`true` / `false`), `Align` (`left`, `center`,
-    `right`), `Color Token` (`accent`, `title`, `text`, `highlight`,
+    `braille`, `outlined`, `segmented`), `Date` (`true` / `false`),
+    `Date Font` (cycles `plain` plus all 27 single-row Unicode font styles),
+    `Align` (`left`, `center`, `right`), `Color Token` (`accent`, `title`,
+    `text`, `highlight`,
     `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`), `Timezone`
     (`local` / `auto`, fixed UTC offsets like `UTC` or `UTC-5`, or IANA zone
     names like `America/New_York`, recommended for automatic DST transitions),

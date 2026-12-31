@@ -67,7 +67,10 @@ clock cycle**: the 9 built-in styles above plus 11 digit-capable Unicode styles
 (`double`, `wide`, `serif-bold`, `sup`, `sub`, `circled`, `bubble-dark` (alias
 `circled-dark`), `flip`, `braille`, `outlined`, `segmented`). Note that on
 `<object type="clock|banner">`, `font="7seg"` still maps to 4-row `led` (use
-`font="segmented"` or `lcd` for single-row Unicode 7-segment digits).
+`font="segmented"` or `lcd` for single-row Unicode 7-segment digits). In `sup`
+and `sub` clocks, time separators render as inline-sized `˙` (`U+02D9`) or `.`
+instead of oversized `:`, and `sup` date lines omit commas so baseline commas do
+not hang beneath raised letters.
 
 ### Natural `height="auto"` Sizing
 
@@ -121,6 +124,7 @@ Embeds a live clock inside a `<td>` (or directly in `<body>`). Clicking a live
 | `seconds` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Include `:SS` seconds in output. |
 | `blink` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Jitter-free blinking `:` separators. |
 | `date` | `true`, `false` (`1`/`0`, `yes`/`no`) | `false` | Show date line below clock digits. |
+| `date-font` | `plain` or 27 Unicode font names | `plain` | Independent single-row font for the date line (`plain`, `system`, `normal`, `default`, or `none` for plain text, or any of the 27 Unicode font names/aliases; degrades to plain text on bare TTYs without `/dev/fb0` TTF or when wider than the cell; `sup` omits commas). |
 | `timezone` | `local`/`auto`, UTC offset, IANA zone | `local` | Fixed offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`) or IANA zone (`America/New_York`, recommended for DST transitions). |
 | `label` | string | none | Optional custom label (e.g., `Eastern` or `Tokyo HQ`). |
 | `show-timezone` | `auto`, `true`, `false` (`1`/`0`, `yes`/`no`) | `auto` | `auto` shows DST-aware `(UTC±H[:MM])` and derived IANA place name when non-local `timezone` is set (and `date`, `label`, or non-inline `label-pos` is active). `true` always shows timezone info (including `local`); `false` hides it. |
