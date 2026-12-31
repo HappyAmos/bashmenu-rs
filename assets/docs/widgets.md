@@ -50,8 +50,8 @@ font engine with 8 styles:
 | `system` | `plain`, `normal`, `tiny`, `1row` | 1 row | Plain 1-row terminal text with colon-blink support. |
 | `mini` | `small`, `3row`, `half-mini` | 3 rows | Compact 3-row half-block glyphs (bare-TTY safe). |
 | `thin` | `line`, `wire` | 3 rows | Cap-aligned 3-row box-drawing line-art glyphs. |
-| `led` | `7seg`, `digital` | 4 rows | Crisp 1-pixel 7-segment LED (bare-TTY safe). |
-| `led-bold` | `led_bold`, `ledbold` | 4 rows | Chunky 2-pixel 7-segment LED (bare-TTY safe). |
+| `led` | `7seg`, `digital` | 4 rows | Crisp thin 7-segment LED (`▌▐▀▄ `, bare-TTY safe). |
+| `led-bold` | `led_bold`, `ledbold` | 4 rows | Chunky gapped 7-segment LED (`█▀▄ `, bare-TTY safe). |
 | `block` | `half`, `half-block` | 4 rows | Bold retro half-block glyphs (bare-TTY safe). |
 | `compact` | `quad`, `quadrant` | 4 rows | Half-width 2×2 quadrant-block glyphs. |
 | `tall` | `banner`, `big` | 7 rows | Solid full-block banner glyphs (bare-TTY safe). |

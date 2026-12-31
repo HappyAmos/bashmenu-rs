@@ -19,6 +19,12 @@ use ratatui::style::Modifier;
 use crate::big_font::{render_big_text_fit_with_blink, BigFontStyle};
 use crate::style::ResolvedThemeStyles;
 
+/// Default outer modal dimensions (kept in lockstep with `defaults/layouts/modal-clock.html`).
+/// Width 74 (68 inner cols) fits `"12:34:56 PM"` (66 cols) in `led`/`led-bold`/`block`/`tall`,
+/// and height 23 (`display` height 8 = 7 digit rows + 1 subtitle row) fits `tall` natively.
+const CLOCK_MODAL_W: u16 = 74;
+const CLOCK_MODAL_H: u16 = 23;
+
 /// Active tab inside [`ClockModal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ClockTab {
@@ -459,7 +465,8 @@ impl ClockModal {
     pub fn dialog_rect(&self, area: Rect) -> Rect {
         let layout = crate::active_modal_layout(crate::ModalLayoutKind::Clock);
         let flags = crate::ModalEvalFlags::default();
-        super::frame::solve_modal_in_area(area, 58, 21, &layout, &flags).window_rect
+        super::frame::solve_modal_in_area(area, CLOCK_MODAL_W, CLOCK_MODAL_H, &layout, &flags)
+            .window_rect
     }
 
     /// Recommended poll timeout so Stopwatch ticks smoothly (50ms) and
@@ -641,7 +648,8 @@ impl ClockModal {
 
         let layout = crate::active_modal_layout(crate::ModalLayoutKind::Clock);
         let flags = crate::ModalEvalFlags::default();
-        let geom = super::frame::solve_modal_in_area(area, 58, 21, &layout, &flags);
+        let geom =
+            super::frame::solve_modal_in_area(area, CLOCK_MODAL_W, CLOCK_MODAL_H, &layout, &flags);
         let (mx, my) = (mouse.column, mouse.row);
 
         if super::frame::is_window_close_button_clicked(geom.window_rect, my, mx) {
@@ -759,8 +767,8 @@ impl ClockModal {
         let flags = crate::ModalEvalFlags::default();
         let geom = super::frame::render_modal_with_layout(
             area,
-            58,
-            21,
+            CLOCK_MODAL_W,
+            CLOCK_MODAL_H,
             &self.title,
             styles,
             buf,
@@ -979,7 +987,8 @@ impl ClockModal {
             if w > 0 && r.height > 0 {
                 match self.state.tab {
                     ClockTab::Clock => {
-                        let info = "Fonts: mini | thin | led | led-bold | block | compact | tall";
+                        let info =
+                            "Fonts: system, mini, thin, led, led-bold, block, compact, tall";
                         let iw = info.len().min(w) as u16;
                         let ix = r.x + r.width.saturating_sub(iw) / 2;
                         buf.set_stringn(ix, r.y, info, w, styles.help_text);

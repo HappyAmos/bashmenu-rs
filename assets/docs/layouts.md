@@ -107,7 +107,7 @@ primary signature slot (listed first below):
 | `modal.html` | Universal modal | `modal-body` (optional: `modal-header`, `modal-buttons`, `modal-footer`) |
 | `modal-background.html` | Wallpaper config | `bg-image`, `bg-opacity`, `bg-scaling`, `bg-mode`, `bg-clustering`, `bg-quantization` (optional: `bg-fallback-mode`, `bg-fallback-image`, `modal-buttons`) |
 | `modal-calculator.html` | Calculator modal | `calc-mode`, `calc-tape`, `calc-display`, `calc-keypad` (optional: `modal-footer`) |
-| `modal-clock.html` | Clock / timer modal | `clock-mode`, `clock-display`, `clock-controls`, `clock-list` (optional: `modal-footer`) |
+| `modal-clock.html` | Clock / timer modal | `clock-mode`, `clock-display`, `clock-controls`, `clock-list` (optional: `modal-footer`; default `74×23`, `display` height `8` for all 8 fonts including `tall` and `12:34:56 PM`) |
 | `modal-colorpicker.html` | Color picker | `color-tabs`, `color-surface`, `color-swatch`, `color-footer` (optional: `color-checkboxes`) |
 | `modal-datepicker.html` | Date picker modal | `datepicker-preview`, `datepicker-calendar` (optional: `modal-footer`) |
 | `modal-datetimepicker.html` | Date & time picker | `datetimepicker-preview`, `datetimepicker-calendar`, `datetimepicker-time` (optional: `modal-footer`) |

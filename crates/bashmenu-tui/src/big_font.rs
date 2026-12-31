@@ -3,11 +3,12 @@
 //! Powers `<object type="clock" />`, `<object type="banner" />`, and the
 //! built-in `{clock}` modal (`Clock` / `Stopwatch` / `Timer`).
 //!
-//! Seven named styles are supported:
+//! Eight named styles are supported:
+//! - **`system`** (alias `plain`, `normal`, `tiny`, `1row`) — 1 row tall, plain terminal text
 //! - **`mini`** (alias `small`, `3row`) — 3 rows tall, compact half-block (`█▀▄ `, bare-TTY safe)
 //! - **`thin`** (alias `line`, `wire`) — 3 rows tall, cap-aligned box-drawing line-art
-//! - **`led`** — 4 rows tall, crisp 1-pixel 7-segment digital LED (`█▀▄ `, bare-TTY safe)
-//! - **`led-bold`** — 4 rows tall, chunky 2-pixel 7-segment digital LED (`█▀▄ `, bare-TTY safe)
+//! - **`led`** — 4 rows tall, crisp thin 7-segment digital LED (`▌▐▀▄ `, bare-TTY safe)
+//! - **`led-bold`** — 4 rows tall, chunky gapped 7-segment digital LED (`█▀▄ `, bare-TTY safe)
 //! - **`block`** (alias `half`) — 4 rows tall, bold retro half-block (`█▀▄ `, bare-TTY safe)
 //! - **`compact`** (alias `quad`) — 4 rows tall, half-width 2×2 quadrant blocks (`█▀▄▌▐▛▜▙▟▘▝▖▗▚▞`)
 //! - **`tall`** (alias `banner`) — 7 rows tall, solid full-block banner (`█`)
@@ -21,10 +22,10 @@ pub enum BigFontStyle {
     Mini,
     /// Cap-aligned 3-row box-drawing line-art font.
     Thin,
-    /// Crisp 1-pixel 7-segment digital LED (4 rows tall, bare-TTY safe).
+    /// Crisp thin 7-segment digital LED (4 rows tall, bare-TTY safe).
     #[default]
     Led,
-    /// Chunky 2-pixel 7-segment digital LED (4 rows tall, bare-TTY safe).
+    /// Chunky gapped 7-segment digital LED (4 rows tall, bare-TTY safe).
     LedBold,
     /// Bold retro half-block font (4 rows tall, bare-TTY safe).
     Block,
@@ -149,8 +150,8 @@ pub fn render_big_text_with_options(
         }
         BigFontStyle::Mini => render_3row_from_fn(text, mini_glyph, hide_colons),
         BigFontStyle::Thin => render_3row_from_fn(text, thin_glyph, hide_colons),
-        BigFontStyle::Led => render_half_from_fn(text, led_thin_bitmap, hide_colons),
-        BigFontStyle::LedBold => render_half_from_fn(text, led_bold_bitmap, hide_colons),
+        BigFontStyle::Led => render_4row_from_fn(text, led_glyph, hide_colons),
+        BigFontStyle::LedBold => render_4row_from_fn(text, led_bold_glyph, hide_colons),
         BigFontStyle::Block => render_half_from_fn(text, block_bitmap, hide_colons),
         BigFontStyle::Compact => render_quad_from_fn(text, block_bitmap, hide_colons),
         BigFontStyle::Tall => render_tall_from_fn(text, block_bitmap, hide_colons),
@@ -491,120 +492,108 @@ fn render_tall_from_fn(
     rows
 }
 
-/// Crisp 1-pixel 7-segment LED bitmaps for digits & clock punctuation;
-/// falls back cleanly to [`block_bitmap`] for letters/symbols not in 7-segment form.
-fn led_thin_bitmap(ch: char) -> &'static [&'static str; 8] {
-    match ch {
-        '0' => &[
-            ".####.", "#....#", "#....#", "#....#", "#....#", "#....#", ".####.", "......",
-        ],
-        '1' => &[
-            ".....#", ".....#", ".....#", "......", ".....#", ".....#", ".....#", "......",
-        ],
-        '2' => &[
-            ".####.", ".....#", ".....#", ".####.", "#.....", "#.....", ".####.", "......",
-        ],
-        '3' => &[
-            ".####.", ".....#", ".....#", ".####.", ".....#", ".....#", ".####.", "......",
-        ],
-        '4' => &[
-            "......", "#....#", "#....#", ".####.", ".....#", ".....#", ".....#", "......",
-        ],
-        '5' => &[
-            ".####.", "#.....", "#.....", ".####.", ".....#", ".....#", ".####.", "......",
-        ],
-        '6' => &[
-            ".####.", "#.....", "#.....", ".####.", "#....#", "#....#", ".####.", "......",
-        ],
-        '7' => &[
-            ".####.", ".....#", ".....#", "......", ".....#", ".....#", ".....#", "......",
-        ],
-        '8' => &[
-            ".####.", "#....#", "#....#", ".####.", "#....#", "#....#", ".####.", "......",
-        ],
-        '9' => &[
-            ".####.", "#....#", "#....#", ".####.", ".....#", ".....#", ".####.", "......",
-        ],
-        'A' => &[
-            ".####.", "#....#", "#....#", ".####.", "#....#", "#....#", "#....#", "......",
-        ],
-        'C' => &[
-            ".####.", "#.....", "#.....", "......", "#.....", "#.....", ".####.", "......",
-        ],
-        'E' => &[
-            ".####.", "#.....", "#.....", ".####.", "#.....", "#.....", ".####.", "......",
-        ],
-        'F' => &[
-            ".####.", "#.....", "#.....", ".####.", "#.....", "#.....", "#.....", "......",
-        ],
-        'H' => &[
-            "......", "#....#", "#....#", ".####.", "#....#", "#....#", "#....#", "......",
-        ],
-        'L' => &[
-            "......", "#.....", "#.....", "......", "#.....", "#.....", ".####.", "......",
-        ],
-        'O' => &[
-            ".####.", "#....#", "#....#", "#....#", "#....#", "#....#", ".####.", "......",
-        ],
-        'P' => &[
-            ".####.", "#....#", "#....#", ".####.", "#.....", "#.....", "#.....", "......",
-        ],
-        'S' => &[
-            ".####.", "#.....", "#.....", ".####.", ".....#", ".....#", ".####.", "......",
-        ],
-        'U' => &[
-            "......", "#....#", "#....#", "#....#", "#....#", "#....#", ".####.", "......",
-        ],
-        ':' => &["..", "..", "##", "..", "..", "##", "..", ".."],
-        '.' => &["..", "..", "..", "..", "..", "##", "##", ".."],
-        '-' => &[
-            "....", "....", "....", "####", "....", "....", "....", "....",
-        ],
-        _ => block_bitmap(ch),
+fn render_4row_from_fn(
+    text: &str,
+    lookup: fn(char) -> Option<&'static [&'static str; 4]>,
+    hide_colons: bool,
+) -> Vec<String> {
+    let mut rows = vec![String::new(); 4];
+    let chars: Vec<char> = text.chars().collect();
+    for (idx, ch) in chars.iter().enumerate() {
+        if hide_colons && *ch == ':' {
+            for row_buf in &mut rows {
+                row_buf.push_str("  ");
+            }
+        } else if let Some(g) = lookup(ch.to_ascii_uppercase()) {
+            for (r, row_buf) in rows.iter_mut().enumerate() {
+                row_buf.push_str(g[r]);
+            }
+        } else {
+            let g = block_bitmap(ch.to_ascii_uppercase());
+            let w = g[0].len();
+            for (r, row_buf) in rows.iter_mut().enumerate() {
+                let top_bytes = g[2 * r].as_bytes();
+                let bot_bytes = g[2 * r + 1].as_bytes();
+                for x in 0..w {
+                    let top = top_bytes.get(x).copied() == Some(b'#');
+                    let bot = bot_bytes.get(x).copied() == Some(b'#');
+                    row_buf.push(half_char(top, bot));
+                }
+            }
+        }
+        if idx + 1 < chars.len() {
+            for row_buf in &mut rows {
+                row_buf.push(' ');
+            }
+        }
     }
+    rows
 }
 
-/// Chunky 2-pixel 7-segment LED bitmaps for digits & clock punctuation;
-/// falls back cleanly to [`block_bitmap`] for letters/symbols.
-fn led_bold_bitmap(ch: char) -> &'static [&'static str; 8] {
-    match ch {
-        '0' => &[
-            ".####.", "##..##", "##..##", "##..##", "##..##", "##..##", ".####.", "......",
-        ],
-        '1' => &[
-            "....##", "....##", "....##", "......", "....##", "....##", "....##", "......",
-        ],
-        '2' => &[
-            ".####.", "....##", "....##", ".####.", "##....", "##....", ".####.", "......",
-        ],
-        '3' => &[
-            ".####.", "....##", "....##", ".####.", "....##", "....##", ".####.", "......",
-        ],
-        '4' => &[
-            "......", "##..##", "##..##", ".####.", "....##", "....##", "....##", "......",
-        ],
-        '5' => &[
-            ".####.", "##....", "##....", ".####.", "....##", "....##", ".####.", "......",
-        ],
-        '6' => &[
-            ".####.", "##....", "##....", ".####.", "##..##", "##..##", ".####.", "......",
-        ],
-        '7' => &[
-            ".####.", "....##", "....##", "......", "....##", "....##", "....##", "......",
-        ],
-        '8' => &[
-            ".####.", "##..##", "##..##", ".####.", "##..##", "##..##", ".####.", "......",
-        ],
-        '9' => &[
-            ".####.", "##..##", "##..##", ".####.", "....##", "....##", ".####.", "......",
-        ],
-        ':' => &["..", "..", "##", "..", "..", "##", "..", ".."],
-        '.' => &["..", "..", "..", "..", "..", "##", "##", ".."],
-        '-' => &[
-            "....", "....", "....", "####", "....", "....", "....", "....",
-        ],
-        _ => block_bitmap(ch),
-    }
+/// Crisp thin 7-segment digital LED glyphs (4 rows × 6 cols, bare-TTY safe `▌▐▀▄ `)
+/// with natural half-cell corner gaps and symmetrical upper/lower halves.
+fn led_glyph(ch: char) -> Option<&'static [&'static str; 4]> {
+    Some(match ch {
+        '0' => &["▌▀▀▀▀▐", "▌    ▐", "▌    ▐", "▌▄▄▄▄▐"],
+        '1' => &["     ▐", "     ▐", "     ▐", "     ▐"],
+        '2' => &[" ▀▀▀▀▐", " ▄▄▄▄▐", "▌     ", "▌▄▄▄▄ "],
+        '3' => &[" ▀▀▀▀▐", " ▄▄▄▄▐", "     ▐", " ▄▄▄▄▐"],
+        '4' => &["▌    ▐", "▌▄▄▄▄▐", "     ▐", "     ▐"],
+        '5' => &["▌▀▀▀▀ ", "▌▄▄▄▄ ", "     ▐", " ▄▄▄▄▐"],
+        '6' => &["▌▀▀▀▀ ", "▌▄▄▄▄ ", "▌    ▐", "▌▄▄▄▄▐"],
+        '7' => &[" ▀▀▀▀▐", "     ▐", "     ▐", "     ▐"],
+        '8' => &["▌▀▀▀▀▐", "▌▄▄▄▄▐", "▌    ▐", "▌▄▄▄▄▐"],
+        '9' => &["▌▀▀▀▀▐", "▌▄▄▄▄▐", "     ▐", " ▄▄▄▄▐"],
+        'A' => &["▌▀▀▀▀▐", "▌▄▄▄▄▐", "▌    ▐", "▌    ▐"],
+        'C' => &["▌▀▀▀▀ ", "▌     ", "▌     ", "▌▄▄▄▄ "],
+        'E' => &["▌▀▀▀▀ ", "▌▄▄▄▄ ", "▌     ", "▌▄▄▄▄ "],
+        'F' => &["▌▀▀▀▀ ", "▌▄▄▄▄ ", "▌     ", "▌     "],
+        'H' => &["▌    ▐", "▌▄▄▄▄▐", "▌    ▐", "▌    ▐"],
+        'L' => &["▌     ", "▌     ", "▌     ", "▌▄▄▄▄ "],
+        'M' => &["▌▄  ▄▐", "▌ ▀▀ ▐", "▌    ▐", "▌    ▐"],
+        'O' => &["▌▀▀▀▀▐", "▌    ▐", "▌    ▐", "▌▄▄▄▄▐"],
+        'P' => &["▌▀▀▀▀▐", "▌▄▄▄▄▐", "▌     ", "▌     "],
+        'S' => &["▌▀▀▀▀ ", "▌▄▄▄▄ ", "     ▐", " ▄▄▄▄▐"],
+        'U' => &["▌    ▐", "▌    ▐", "▌    ▐", "▌▄▄▄▄▐"],
+        ':' => &["  ", "▀▀", "▄▄", "  "],
+        '.' => &["  ", "  ", "  ", "▄▄"],
+        '-' => &["    ", "▄▄▄▄", "    ", "    "],
+        ' ' => &["    ", "    ", "    ", "    "],
+        _ => return None,
+    })
+}
+
+/// Chunky gapped 7-segment digital LED glyphs (4 rows × 6 cols, bare-TTY safe `█▀▄ `)
+/// with solid full-cell vertical bars and explicit 1-column gaps between segments.
+fn led_bold_glyph(ch: char) -> Option<&'static [&'static str; 4]> {
+    Some(match ch {
+        '0' => &["█ ▀▀ █", "█    █", "█    █", "█ ▄▄ █"],
+        '1' => &["     █", "     █", "     █", "     █"],
+        '2' => &["  ▀▀ █", "  ▄▄ █", "█     ", "█ ▄▄  "],
+        '3' => &["  ▀▀ █", "  ▄▄ █", "     █", "  ▄▄ █"],
+        '4' => &["█    █", "█ ▄▄ █", "     █", "     █"],
+        '5' => &["█ ▀▀  ", "█ ▄▄  ", "     █", "  ▄▄ █"],
+        '6' => &["█ ▀▀  ", "█ ▄▄  ", "█    █", "█ ▄▄ █"],
+        '7' => &["  ▀▀ █", "     █", "     █", "     █"],
+        '8' => &["█ ▀▀ █", "█ ▄▄ █", "█    █", "█ ▄▄ █"],
+        '9' => &["█ ▀▀ █", "█ ▄▄ █", "     █", "  ▄▄ █"],
+        'A' => &["█ ▀▀ █", "█ ▄▄ █", "█    █", "█    █"],
+        'C' => &["█ ▀▀  ", "█     ", "█     ", "█ ▄▄  "],
+        'E' => &["█ ▀▀  ", "█ ▄▄  ", "█     ", "█ ▄▄  "],
+        'F' => &["█ ▀▀  ", "█ ▄▄  ", "█     ", "█     "],
+        'H' => &["█    █", "█ ▄▄ █", "█    █", "█    █"],
+        'L' => &["█     ", "█     ", "█     ", "█ ▄▄  "],
+        'M' => &["█▄  ▄█", "█ ▀▀ █", "█    █", "█    █"],
+        'O' => &["█ ▀▀ █", "█    █", "█    █", "█ ▄▄ █"],
+        'P' => &["█ ▀▀ █", "█ ▄▄ █", "█     ", "█     "],
+        'S' => &["█ ▀▀  ", "█ ▄▄  ", "     █", "  ▄▄ █"],
+        'U' => &["█    █", "█    █", "█    █", "█ ▄▄ █"],
+        ':' => &["  ", "▀▀", "▄▄", "  "],
+        '.' => &["  ", "  ", "  ", "██"],
+        '-' => &["    ", "▄▄▄▄", "    ", "    "],
+        ' ' => &["    ", "    ", "    ", "    "],
+        _ => return None,
+    })
 }
 
 /// Full 6×8 retro bitmap font covering `A-Z`, `0-9`, and common punctuation.
@@ -840,6 +829,60 @@ mod tests {
                     style
                 );
             }
+        }
+    }
+
+    #[test]
+    fn test_led_and_led_bold_uniform_widths_and_distinct_in_clock_modal() {
+        // Every 7-segment glyph must have uniform column width across all 4 rows.
+        for ch in "0123456789ACEFHLMOPSU :.-".chars() {
+            for style in [BigFontStyle::Led, BigFontStyle::LedBold] {
+                let s = ch.to_string();
+                let rows = render_big_text(&s, style);
+                assert_eq!(rows.len(), 4);
+                let w0 = rows[0].chars().count();
+                for (r, line) in rows.iter().enumerate() {
+                    assert_eq!(
+                        line.chars().count(),
+                        w0,
+                        "{:?} char {:?} row {} width mismatch",
+                        style,
+                        ch,
+                        r
+                    );
+                }
+            }
+        }
+
+        // Inside the default 74x23 ClockModal (68 inner cols, 7 digit rows),
+        // all 8 styles must render natively with 8 distinct outputs for "12:34:56 PM".
+        let styles = [
+            BigFontStyle::System,
+            BigFontStyle::Mini,
+            BigFontStyle::Thin,
+            BigFontStyle::Led,
+            BigFontStyle::LedBold,
+            BigFontStyle::Block,
+            BigFontStyle::Compact,
+            BigFontStyle::Tall,
+        ];
+        let mut seen: Vec<(BigFontStyle, Vec<String>)> = Vec::new();
+        for style in styles {
+            let rendered = render_big_text_fit("12:34:56 PM", style, 68, 7);
+            assert_eq!(
+                rendered.len(),
+                style.row_height(),
+                "{:?} should render at native height in 68x7 clock display",
+                style
+            );
+            for (prev_style, prev_lines) in &seen {
+                assert_ne!(
+                    &rendered, prev_lines,
+                    "{:?} collapsed to the same output as {:?}",
+                    style, prev_style
+                );
+            }
+            seen.push((style, rendered));
         }
     }
 }

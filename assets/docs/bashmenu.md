@@ -343,9 +343,10 @@ layout. Press `Tab` / `Shift+Tab` (or click a tab) to switch modes:
     double-chiming; over SSH, `\x07` and OSC desktop notifications wait until
     `bashmenu` reclaims the TTY.
 
-Customize its layout via `defaults/layouts/modal-clock.html`
-(`settings.clock_layout`, `theme.clock_layout`, or **Clock Layout** in
-`themeedit`).
+Customize its layout via `defaults/layouts/modal-clock.html` (default `74×23`
+with `display` height `8`, fitting all 8 fonts natively including `tall` and
+12-hour `12:34:56 PM`; `settings.clock_layout`, `theme.clock_layout`, or
+**Clock Layout** in `themeedit`).
 
 ---
 
