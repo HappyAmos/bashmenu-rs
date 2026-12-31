@@ -361,8 +361,10 @@ integer math with live `HEX`/`DEC`/`OCT`/`BIN` readouts), and **Convert** (Text
 encoding, 6 unit categories, and `A : B = C : D` ratio solver) modes.
 
 The built-in clock (`bm --clock` / `{clock}`) includes **Clock**, **Stopwatch**
-(with lap splits), and **Timer** modes using the 8-style big-font engine
-(`system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`),
+(with lap splits), and **Timer** modes using the big-font engine (8 built-in
+styles `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`
+plus all 25 single-row Unicode font styles, with `b`/`B` cycling 17 curated
+clock fonts and clean plain-text fallback on bare Linux TTYs without TTF),
 continues ticking in the background with a live status gutter badge (`SW` /
 `TMR`), and fires toast, flashing badge, ASCII BEL, SSH-aware OSC desktop
 notifications, and local speaker chimes when a countdown finishes (mute with
@@ -464,13 +466,15 @@ requiring X11, Wayland, `kmscon`, or `fbterm`.
 - **Framebuffer graphics (`/dev/fb0`):** Pass `-i` / `--image` (or set
   `settings.framebuffer` in `bashmenu.yml`) to render full-resolution TrueColor
   wallpapers and optional TrueType Nerd Fonts (`settings.framebuffer_font` or
-  `BASHMENU_FB_FONT`, with bundled SIL OFL `JetBrainsMonoNerdFontMono` and
-  `JuliaMono` families, real Bold/Italic/BoldItalic faces, and up to 3
-  Unicode/Math fallbacks led by `JuliaMono` plus Nerd icon fallback; on
-  Linux/BSD, `install.sh` and `.deb` packages auto-register bundled fonts with
-  `fontconfig` via symlink + `fc-cache -f` so GUI terminals gain Unicode
-  fallbacks automatically, and `uninstall.sh` removes the symlink when deleting
-  configs; fullwidth characters `U+FF01..=U+FF5E` fall back to centered ASCII
+  `BASHMENU_FB_FONT`, with bundled SIL OFL `JetBrainsMonoNerdFontMono`,
+  `JuliaMono`, `BabelStonePseudographica`, and `FairfaxHD` families covering
+  Unicode 13.0–17.0 Legacy Computing blocks `U+1FB00–U+1FBFF` and
+  `U+1CC00–U+1CEBF`, real Bold/Italic/BoldItalic faces, and up to 4
+  Unicode/Math/Legacy fallbacks led by `JuliaMono`, `BabelStonePseudographica`,
+  and `FairfaxHD` plus Nerd icon fallback; on Linux/BSD, `install.sh` and `.deb`
+  packages auto-register bundled fonts with `fontconfig` via symlink +
+  `fc-cache -f` so GUI terminals gain Unicode and Legacy Computing fallbacks
+  automatically, and `uninstall.sh` removes the symlink when deleting configs; fullwidth characters `U+FF01..=U+FF5E` fall back to centered ASCII
   glyphs in both TrueType and 8×16 bitmap modes, and `U+3000` renders blank),
   with automatic full-screen repaint when switching back
   to the virtual console (e.g., from `tty7` to `tty1`). `bmpager`

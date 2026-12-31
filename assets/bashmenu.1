@@ -947,21 +947,25 @@ When a .ttf/.otf font is loaded,
 rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
 RGB color (including over full-resolution pixel wallpapers), auto-discovers
 sibling Bold/Italic (including \-RegularItalic)/BoldItalic faces (with
-faux-bold fallback), and attaches up to 3 Unicode/Math fallback fonts (led by
-\fIJuliaMono\-Regular\fR, plus \fINotoSansMath\fR, \fISTIXTwoMath\fR,
-\fIDejaVuSans\fR, \fIFreeSerif\fR/\fIFreeSans\fR, \fINotoSansSymbols\fR,
+faux-bold fallback), and attaches up to 4 Unicode/Math/Legacy fallback fonts
+(\fIJuliaMono\-Regular\fR, \fIBabelStonePseudographica\fR, \fIFairfaxHD\fR,
+\fINotoSansMath\fR, \fISTIXTwoMath\fR, \fIDejaVuSans\fR,
+\fIFreeSerif\fR/\fIFreeSans\fR, \fINotoSansSymbols\fR,
 \fISymbolsNerdFontMono\fR) plus a Nerd Font PUA fallback when needed.
 \fI/dev/fb0\fR font precedence: \fBbm\-kitty \-\-font\fR > explicit
 \fIsettings.framebuffer_font\fR > \fBBASHMENU_FB_FONT\fR (direct path in
 \fBauto\fR mode) > auto-discovered Nerd Font. Searches
 \fI~/.config/bashmenu/fonts/\fR, \fI$BASHMENU_DEFAULTS_DIR/fonts/\fR,
 \fI/usr/share/bashmenu/defaults/fonts/\fR, and \fI./defaults/fonts/\fR (which
-bundles SIL OFL 1.1 \fIJetBrainsMonoNerdFontMono/\fR and \fIJuliaMono/\fR with
-\fIOFL.txt\fR) plus standard user/system font directories. On Linux/BSD,
-\fBinstall.sh\fR (and \fBbm \-\-update\fR) symlinks
+bundles SIL OFL 1.1 \fIJetBrainsMonoNerdFontMono/\fR, \fIJuliaMono/\fR,
+\fIBabelStonePseudographica/\fR, and \fIFairfaxHD/\fR with \fIOFL.txt\fR,
+covering Unicode 13.0\-17.0 Legacy Computing blocks \fBU+1FB00\-U+1FBFF\fR and
+\fBU+1CC00\-U+1CEBF\fR) plus standard user/system font directories. On
+Linux/BSD, \fBinstall.sh\fR (and \fBbm \-\-update\fR) symlinks
 \fI${XDG_DATA_HOME:\-$HOME/.local/share}/fonts/bashmenu\fR to
 \fI~/.config/bashmenu/fonts\fR and runs \fBfc\-cache \-f\fR so GUI terminals
-automatically see bundled Unicode fallbacks (removed by \fBuninstall.sh\fR
+automatically see bundled Unicode and Legacy Computing fallbacks (removed by
+\fBuninstall.sh\fR
 when deleting configs); \fI.deb\fR packages symlink
 \fI/usr/share/fonts/truetype/bashmenu\fR to
 \fI/usr/share/bashmenu/defaults/fonts\fR with \fBfc\-cache \-f\fR in
@@ -1048,7 +1052,7 @@ Text encoding (\fBTXT\fR <-> \fBHEX\fR/\fBBIN\fR/\fBOCT\fR/\fBDEC\fR/\fBBase64\f
 .PP
 Customize its layout via \fIdefaults/layouts/modal-calculator.html\fR (\fIsettings.calculator_layout\fR / \fItheme.calculator_layout\fR, or "Calculator Layout" in \fBthemeedit\fR).
 .SS Built-in Popup Clock & Timer (--clock / {clock})
-Launch directly via \fBbashmenu --clock\fR, bind \fB{clock}\fR in menus or shortcuts, or click a live \fB<object type="clock" />\fR widget in a menu layout. Press \fBTab\fR / \fBShift+Tab\fR (or click a tab) to switch between three modes, \fBb\fR/\fBB\fR to cycle the 8 clock font styles (\fBsystem\fR, \fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR, \fBtall\fR), \fBCtrl+C\fR/\fBc\fR to copy the readout, and \fBEsc\fR/\fBq\fR (or \fB[X]\fR) to close while keeping active stopwatches and timers running in the background (displayed as \fBSW MM:SS\fR or \fBTMR MM:SS\fR in the status gutter).
+Launch directly via \fBbashmenu --clock\fR, bind \fB{clock}\fR in menus or shortcuts, or click a live \fB<object type="clock" />\fR widget in a menu layout. Press \fBTab\fR / \fBShift+Tab\fR (or click a tab) to switch between three modes, \fBb\fR/\fBB\fR to cycle forward/backward through 17 clock font styles (the 8 built-in fonts \fBsystem\fR, \fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR, \fBtall\fR plus 9 digit-capable Unicode fonts \fBdouble\fR, \fBwide\fR, \fBserif-bold\fR, \fBsup\fR, \fBsub\fR, \fBcircled\fR, \fBcircled-dark\fR, \fBflip\fR, \fBbraille\fR; all 25 Unicode font styles are accepted in layouts and themes, degrading cleanly to plain text on bare Linux TTYs without TTF), \fBCtrl+C\fR/\fBc\fR to copy the readout, and \fBEsc\fR/\fBq\fR (or \fB[X]\fR) to close while keeping active stopwatches and timers running in the background (displayed as \fBSW MM:SS\fR or \fBTMR MM:SS\fR in the status gutter).
 .IP \(bu 2
 .B Clock mode:
 Live big-digit time with blinking colons and date subtitle; \fBt\fR/\fBT\fR toggles 12h/24h format and \fBs\fR/\fBS\fR toggles seconds.

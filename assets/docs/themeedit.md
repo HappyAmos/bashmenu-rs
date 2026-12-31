@@ -172,8 +172,10 @@ stays blank for non-color tokens or category headings.
     collapsible `<clock-id>` sub-group under `Widgets:` (using `<object id="...">`
     lowercased, or `clock`, `clock_2`, … when omitted). Each clock lists
     `Format` (`12h` / `24h`), `Seconds` (`true` / `false`), `Blink` (`true` /
-    `false`), `Font` (`system`, `mini`, `thin`, `led`, `led-bold`, `block`,
-    `compact`, `tall`), `Date` (`true` / `false`), `Align` (`left`, `center`,
+    `false`), `Font` (cycles 17 clock fonts: the 8 built-in fonts `system`,
+    `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` plus 9
+    digit-capable Unicode styles `double`, `wide`, `serif-bold`, `sup`, `sub`,
+    `circled`, `circled-dark`, `flip`, `braille`), `Date` (`true` / `false`), `Align` (`left`, `center`,
     `right`), `Color Token` (`accent`, `title`, `text`, `highlight`,
     `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`), `Timezone`
     (`local` / `auto`, fixed UTC offsets like `UTC` or `UTC-5`, or IANA zone

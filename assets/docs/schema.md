@@ -121,15 +121,17 @@ font is loaded on `/dev/fb0`, `bashmenu` rasterizes glyphs via `fontdue` and
 alpha-blends them in each cell's foreground RGB color (including over
 full-resolution wallpapers), auto-discovers sibling `Bold`/`Italic`
 (including `-RegularItalic`)/`BoldItalic` faces (with faux-bold fallback), and
-attaches up to 3 Unicode/Math fallback fonts (`JuliaMono-Regular`,
-`NotoSansMath`, `STIXTwoMath`, `DejaVuSans`, `FreeSerif`/`FreeSans`,
-`NotoSansSymbols`, `SymbolsNerdFontMono`) plus a Nerd Font PUA icon fallback
-when needed. BashMenu searches `$XDG_CONFIG_HOME/bashmenu/fonts/`,
-`~/.config/bashmenu/fonts/`, `$BASHMENU_DEFAULTS_DIR/fonts/`,
-`/usr/share/bashmenu/defaults/fonts/`, and `./defaults/fonts/` (which bundles
-SIL OFL 1.1 `JetBrainsMonoNerdFontMono/` and `JuliaMono/` with `OFL.txt`) in
-addition to standard user/system font directories. Also selectable in
-`defaults/bashmenu.mnu` under Options & Settings
+attaches up to 4 Unicode/Math/Legacy fallback fonts (`JuliaMono-Regular`,
+`BabelStonePseudographica`, `FairfaxHD`, `NotoSansMath`, `STIXTwoMath`,
+`DejaVuSans`, `FreeSerif`/`FreeSans`, `NotoSansSymbols`,
+`SymbolsNerdFontMono`) plus a Nerd Font PUA icon fallback when needed. BashMenu
+searches `$XDG_CONFIG_HOME/bashmenu/fonts/`, `~/.config/bashmenu/fonts/`,
+`$BASHMENU_DEFAULTS_DIR/fonts/`, `/usr/share/bashmenu/defaults/fonts/`, and
+`./defaults/fonts/` (which bundles SIL OFL 1.1 `JetBrainsMonoNerdFontMono/`,
+`JuliaMono/`, `BabelStonePseudographica/`, and `FairfaxHD/` with `OFL.txt`,
+covering Unicode 13.0–17.0 Legacy Computing blocks `U+1FB00–U+1FBFF` and
+`U+1CC00–U+1CEBF`) in addition to standard user/system font directories. Also
+selectable in `defaults/bashmenu.mnu` under Options & Settings
 (`Linux Framebuffer Nerd Font [{settings.framebuffer_font}]`) and validated by
 `ymlcheck`.
 
@@ -333,7 +335,7 @@ defaults:
 | `format` | string | `"24h"` | Time format (`"12h"` or `"24h"`). |
 | `seconds` | bool | `true` | Show `:SS` seconds. |
 | `blink` | bool | `true` | Blink `:` separators on odd seconds. |
-| `font` | string | `"led"` | Font style (`system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`). |
+| `font` | string | `"led"` | Any of the 8 big fonts (`system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`) or 25 single-row Unicode font names/aliases (plain text on bare TTY without TTF). |
 | `date` | bool | `false` | Show date line below clock digits. |
 | `align` | string | `"left"` | Horizontal alignment (`left`, `center`, `right`, `start`, `end`). |
 | `color-token` | string | `"accent"` | Layout/theme color token name (`accent`, `title`, `text`, etc.). |

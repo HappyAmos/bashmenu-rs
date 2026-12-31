@@ -3759,12 +3759,13 @@ impl ThemeEditorState {
             "format" => cycle_list(&["12h", "24h"], "24h"),
             "seconds" => cycle_bool(true),
             "blink" => cycle_bool(true),
-            "font" => cycle_list(
-                &[
-                    "system", "mini", "thin", "led", "led-bold", "block", "compact", "tall",
-                ],
-                "led",
-            ),
+            "font" => {
+                let clock_fonts: Vec<&'static str> = bashmenu_tui::big_font::BigFontStyle::CLOCK_CYCLE
+                    .iter()
+                    .map(|s| s.name())
+                    .collect();
+                cycle_list(&clock_fonts, "led")
+            }
             "date" => cycle_bool(false),
             "align" => cycle_list(&["left", "center", "right"], "left"),
             "color-token" => cycle_list(

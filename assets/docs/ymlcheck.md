@@ -100,8 +100,8 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
   and `8` color tiers, valid base and activity-override token names, color
   ranges, `window` border keys, `background.renderer` (`pixel`, `ansi`, or
   `auto`), `toast.style`, `widget-clocks.<id>` settings (`format`, `font`
-  including `system`, `align`, `color-token`, `timezone`, `label`,
-  `show-timezone`, and `label-pos`), and `widget-plugins.<id>` attributes
+  including all 8 big fonts and 25 Unicode fonts, `align`, `color-token`,
+  `timezone`, `label`, `show-timezone`, and `label-pos`), and `widget-plugins.<id>` attributes
   (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`,
   `tint-borders`, `refresh`, and `align`).
 - **`-s` / `--shortcuts`:** Checks `shortcuts.yml` structure, validates

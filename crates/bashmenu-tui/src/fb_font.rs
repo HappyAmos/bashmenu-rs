@@ -1028,6 +1028,10 @@ fn score_unicode_fallback_path(path: &Path) -> u32 {
     }
     if name == "juliamono-regular.ttf" || name == "juliamono-regular.otf" {
         100
+    } else if name == "babelstonepseudographica.ttf" || name == "babelstonepseudographica.otf" {
+        96
+    } else if name == "fairfaxhd.ttf" || name == "fairfaxhd.otf" {
+        94
     } else if name.contains("notosansmath") {
         90
     } else if name.contains("stixtwomath") {
@@ -1144,8 +1148,8 @@ impl FbTtfFont {
         Some(loaded)
     }
 
-    /// Attaches up to 3 auto-discovered Unicode/Math (and Nerd icon, if missing
-    /// from the primary) fallback fonts from bundled and system directories.
+    /// Attaches up to 4 auto-discovered Unicode/Math/Legacy (and Nerd icon, if
+    /// missing from the primary) fallback fonts from bundled and system directories.
     fn attach_unicode_fallbacks(&mut self, primary_path: Option<&Path>) {
         let primary_canon = primary_path.and_then(|p| std::fs::canonicalize(p).ok());
         let mut seen_names: Vec<String> = Vec::new();
@@ -1185,7 +1189,7 @@ impl FbTtfFont {
         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
         for (_, path) in scored {
-            if self.fallbacks.len() >= 3 {
+            if self.fallbacks.len() >= 4 {
                 break;
             }
             let fname = path
@@ -1684,6 +1688,40 @@ mod tests {
             jm_dedup.has_nerd_glyphs(),
             "JuliaMono should receive a Nerd Font icon fallback"
         );
+
+        // Verify bundled BabelStone Pseudographica & Fairfax HD cover Legacy Computing
+        // (U+1FB00..U+1FBFF) and Legacy Computing Supplement (U+1CC00..U+1CEBF).
+        for (label, rel) in [
+            (
+                "BabelStonePseudographica",
+                "../../defaults/fonts/BabelStonePseudographica/BabelStonePseudographica.ttf",
+            ),
+            ("FairfaxHD", "../../defaults/fonts/FairfaxHD/FairfaxHD.ttf"),
+        ] {
+            let p = manifest_dir.join(rel);
+            let mut f = FbTtfFont::from_file(&p)
+                .unwrap_or_else(|| panic!("bundled {} should load", label));
+            for cp in ['\u{1FBF0}', '\u{1CC00}'] {
+                assert!(
+                    f.has_glyph(cp),
+                    "{} should provide glyph U+{:04X}",
+                    label,
+                    cp as u32
+                );
+                let mut px = 0usize;
+                assert!(f.draw_glyph(cp, rect, false, false, false, |_, _, a| {
+                    if a > 0 {
+                        px += 1;
+                    }
+                }));
+                assert!(
+                    px > 0,
+                    "{} should rasterize non-empty glyph U+{:04X}",
+                    label,
+                    cp as u32
+                );
+            }
+        }
     }
 
     #[test]

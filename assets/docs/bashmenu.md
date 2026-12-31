@@ -313,12 +313,17 @@ layout. Press `Tab` / `Shift+Tab` (or click a tab) to switch modes:
   custom `HHMMSS` entry (e.g., `500` for `05:00`, `Backspace` to edit), or
   adjust with `Up`/`Down`/`+`/`-` (±1m) and `Left`/`Right` (±10s). Press
   `Space` or `Enter` to start or pause, and `r` or `Delete` to reset.
-- **Global controls & background persistence:** Press `b` to cycle the 8
-  clock font styles (`system`, `mini`, `thin`, `led`, `led-bold`, `block`,
-  `compact`, `tall`), `Ctrl+C` or `c` to copy the active readout to the
-  clipboard, and `Esc` or `q` (or `[X]`) to close the modal. Active
-  stopwatches and timers keep running in the background and display a live
-  status gutter badge (`SW MM:SS` or `TMR MM:SS`).
+- **Global controls & background persistence:** Press `b` (forward) or `B`
+  (backward) to cycle through 17 clock font styles: the 8 built-in fonts
+  (`system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`)
+  plus 9 digit-capable Unicode styles (`double`, `wide`, `serif-bold`, `sup`,
+  `sub`, `circled`, `circled-dark`, `flip`, `braille`). All 25 Unicode font
+  styles are also accepted in HTML layouts and `bashmenu.themes`, degrading
+  cleanly to plain text on bare Linux TTYs without `/dev/fb0` TTF. Press
+  `Ctrl+C` or `c` to copy the active readout to the clipboard, and `Esc` or `q`
+  (or `[X]`) to close the modal. Active stopwatches and timers keep running in
+  the background and display a live status gutter badge (`SW MM:SS` or
+  `TMR MM:SS`).
 - **Timer completion alerts:** When a countdown hits zero, BashMenu shows a
   toast notification, alternates the status gutter badge between `TMR DONE!`
   and `TMR 00:00`, and switches the modal button to `[ Dismiss ]` (dismiss with
@@ -716,19 +721,24 @@ back to the Linux virtual console (for example, `tty1` → `tty7` → `tty1`),
 (`/sys/class/graphics/<fb>/state`), polled every `250ms` while active on the
 VT—and repaints `/dev/fb0` without requiring `F5`. Set `settings.framebuffer_font` (or `BASHMENU_FB_FONT`) to load a TrueType or
 OpenType font on `/dev/fb0`—including bundled SIL OFL 1.1 families under
-`defaults/fonts/` (`JetBrainsMonoNerdFontMono/` and `JuliaMono/`), with
+`defaults/fonts/` (`JetBrainsMonoNerdFontMono/`, `JuliaMono/`,
+`BabelStonePseudographica/`, and `FairfaxHD/`, where the latter two cover
+Unicode 13.0–17.0 `Symbols for Legacy Computing` `U+1FB00–U+1FBFF` and
+`Symbols for Legacy Computing Supplement` `U+1CC00–U+1CEBF`), with
 automatic sibling `Bold`/`Italic`/`BoldItalic` faces (plus faux-bold fallback)
-and up to 3 Unicode/Math fallback fonts (led by `JuliaMono`) plus a Nerd Font
-PUA icon fallback when needed. `/dev/fb0` font precedence is `bm-kitty --font`
-> explicit `settings.framebuffer_font` > `BASHMENU_FB_FONT` (used in `auto`
-mode as a direct font path) > auto-discovered Nerd Font.
+and up to 4 Unicode/Math/Legacy fallback fonts (`JuliaMono-Regular`,
+`BabelStonePseudographica`, `FairfaxHD`, plus system fallbacks) plus a Nerd
+Font PUA icon fallback when needed. `/dev/fb0` font precedence is
+`bm-kitty --font` > explicit `settings.framebuffer_font` > `BASHMENU_FB_FONT`
+(used in `auto` mode as a direct font path) > auto-discovered Nerd Font.
 
 **Automatic `fontconfig` registration (GUI terminals):** On Linux/BSD,
 `install.sh` (and `bm --update`) symlinks
 `${XDG_DATA_HOME:-$HOME/.local/share}/fonts/bashmenu` ->
 `~/.config/bashmenu/fonts` (skipping if a non-symlink already exists) and runs
 `fc-cache -f`, so GUI terminals (Ghostty, Kitty, WezTerm, Alacritty, etc.)
-automatically see `JuliaMono` and `JetBrainsMonoNerdFontMono` as Unicode
+automatically see `JuliaMono`, `JetBrainsMonoNerdFontMono`,
+`BabelStonePseudographica`, and `FairfaxHD` as Unicode and Legacy Computing
 fallbacks without duplicating files or editing terminal font configs.
 `uninstall.sh` removes that symlink when removing configs, and `.deb` packages
 symlink `/usr/share/fonts/truetype/bashmenu` ->

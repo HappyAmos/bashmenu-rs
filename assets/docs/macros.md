@@ -367,10 +367,13 @@ case-insensitive and normalize `_` to `-`:
   `~/.config/bashmenu/fonts` and runs `fc-cache -f` (`.deb` packages symlink
   `/usr/share/fonts/truetype/bashmenu` -> `/usr/share/bashmenu/defaults/fonts`
   with `fc-cache -f` in `postinst`/`postrm`). GUI terminals automatically gain
-  bundled `JuliaMono` and `JetBrainsMonoNerdFontMono` fallbacks for all 25
-  styles without manual font edits; `/dev/fb0` uses `bm-kitty --font` >
-  explicit `settings.framebuffer_font` > `BASHMENU_FB_FONT` > auto-discovered
-  Nerd Font with up to 3 Unicode/Math fallbacks (led by `JuliaMono`).
+  bundled `JuliaMono`, `JetBrainsMonoNerdFontMono`, `BabelStonePseudographica`,
+  and `FairfaxHD` fallbacks (covering all 25 Unicode font styles plus Unicode
+  13.0–17.0 Legacy Computing blocks `U+1FB00–U+1FBFF` and `U+1CC00–U+1CEBF`)
+  without manual font edits; `/dev/fb0` uses `bm-kitty --font` > explicit
+  `settings.framebuffer_font` > `BASHMENU_FB_FONT` > auto-discovered Nerd Font
+  with up to 4 Unicode/Math/Legacy fallbacks (`JuliaMono-Regular`,
+  `BabelStonePseudographica`, `FairfaxHD`, plus system fallbacks).
 
 ### Supported Color Values (`<c>`)
 

@@ -3,7 +3,7 @@
 //! Powers `<object type="clock" />`, `<object type="banner" />`, and the
 //! built-in `{clock}` modal (`Clock` / `Stopwatch` / `Timer`).
 //!
-//! Eight named styles are supported:
+//! Eight multi-row/plain styles plus all 25 single-row [`UnicodeFont`] styles are supported:
 //! - **`system`** (alias `plain`, `normal`, `tiny`, `1row`) — 1 row tall, plain terminal text
 //! - **`mini`** (alias `small`, `3row`) — 3 rows tall, compact half-block (`█▀▄ `, bare-TTY safe)
 //! - **`thin`** (alias `line`, `wire`) — 3 rows tall, cap-aligned box-drawing line-art
@@ -12,6 +12,13 @@
 //! - **`block`** (alias `half`) — 4 rows tall, bold retro half-block (`█▀▄ `, bare-TTY safe)
 //! - **`compact`** (alias `quad`) — 4 rows tall, half-width 2×2 quadrant blocks (`█▀▄▌▐▛▜▙▟▘▝▖▗▚▞`)
 //! - **`tall`** (alias `banner`) — 7 rows tall, solid full-block banner (`█`)
+//! - **Unicode fonts** (`double`, `wide`, `serif-bold`, `sup`, `sub`, `circled`, `circled-dark`,
+//!   `flip`, `braille`, plus all other [`UnicodeFont`] styles) — 1 row tall, degrades cleanly to
+//!   plain text when [`crate::unicode_font::unicode_fonts_enabled`] is false.
+
+use unicode_width::UnicodeWidthStr;
+
+use crate::unicode_font::{unicode_fonts_enabled, UnicodeFont};
 
 /// Named big-font rendering styles for HTML `<object>` widgets and `{clock}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -33,9 +40,33 @@ pub enum BigFontStyle {
     Compact,
     /// Giant solid full-block banner font (7 rows tall, bare-TTY safe).
     Tall,
+    /// Single-row Unicode font transformation (1 row tall; degrades to plain text on bare TTY).
+    Unicode(UnicodeFont),
 }
 
 impl BigFontStyle {
+    /// Curated 17-font cycle for `{clock}` (`b`/`B`): 8 built-in big fonts + 9 visually distinct
+    /// digit-capable Unicode fonts.
+    pub const CLOCK_CYCLE: &'static [BigFontStyle] = &[
+        Self::System,
+        Self::Mini,
+        Self::Thin,
+        Self::Led,
+        Self::LedBold,
+        Self::Block,
+        Self::Compact,
+        Self::Tall,
+        Self::Unicode(UnicodeFont::DoubleStruck),
+        Self::Unicode(UnicodeFont::Wide),
+        Self::Unicode(UnicodeFont::SerifBold),
+        Self::Unicode(UnicodeFont::Superscript),
+        Self::Unicode(UnicodeFont::Subscript),
+        Self::Unicode(UnicodeFont::Circled),
+        Self::Unicode(UnicodeFont::CircledDark),
+        Self::Unicode(UnicodeFont::Flip),
+        Self::Unicode(UnicodeFont::Braille),
+    ];
+
     /// Parses a named font style (case-insensitive, with friendly aliases).
     pub fn parse(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
@@ -47,7 +78,7 @@ impl BigFontStyle {
             "block" | "half" | "half-block" => Some(Self::Block),
             "compact" | "quad" | "quadrant" => Some(Self::Compact),
             "tall" | "banner" | "big" => Some(Self::Tall),
-            _ => None,
+            _ => UnicodeFont::parse(name).map(Self::Unicode),
         }
     }
 
@@ -67,27 +98,32 @@ impl BigFontStyle {
             Self::Block => "block",
             Self::Compact => "compact",
             Self::Tall => "tall",
+            Self::Unicode(uf) => uf.name(),
         }
     }
 
-    /// Cycles to the next font style (`System -> Mini -> Thin -> Led -> LedBold -> Block -> Compact -> Tall -> System`).
-    pub const fn next(self) -> Self {
-        match self {
-            Self::System => Self::Mini,
-            Self::Mini => Self::Thin,
-            Self::Thin => Self::Led,
-            Self::Led => Self::LedBold,
-            Self::LedBold => Self::Block,
-            Self::Block => Self::Compact,
-            Self::Compact => Self::Tall,
-            Self::Tall => Self::System,
+    /// Cycles forward to the next font style in [`Self::CLOCK_CYCLE`].
+    pub fn next(self) -> Self {
+        if let Some(idx) = Self::CLOCK_CYCLE.iter().position(|&s| s == self) {
+            Self::CLOCK_CYCLE[(idx + 1) % Self::CLOCK_CYCLE.len()]
+        } else {
+            Self::CLOCK_CYCLE[0]
+        }
+    }
+
+    /// Cycles backward to the previous font style in [`Self::CLOCK_CYCLE`].
+    pub fn prev(self) -> Self {
+        if let Some(idx) = Self::CLOCK_CYCLE.iter().position(|&s| s == self) {
+            Self::CLOCK_CYCLE[(idx + Self::CLOCK_CYCLE.len() - 1) % Self::CLOCK_CYCLE.len()]
+        } else {
+            Self::CLOCK_CYCLE[Self::CLOCK_CYCLE.len() - 1]
         }
     }
 
     /// Terminal row height required by this font style.
     pub const fn row_height(self) -> usize {
         match self {
-            Self::System => 1,
+            Self::System | Self::Unicode(_) => 1,
             Self::Mini | Self::Thin => 3,
             Self::Tall => 7,
             Self::Led | Self::LedBold | Self::Block | Self::Compact => 4,
@@ -148,6 +184,28 @@ pub fn render_big_text_with_options(
             };
             vec![plain]
         }
+        BigFontStyle::Unicode(uf) => {
+            if !unicode_fonts_enabled() {
+                let plain = if hide_colons {
+                    text.replace(':', " ")
+                } else {
+                    text.to_string()
+                };
+                return vec![plain];
+            }
+            let rendered = if hide_colons {
+                match uf {
+                    // Fullwidth colon `：` is 2 cells wide; replace with fullwidth space `\u{3000}`.
+                    UnicodeFont::Wide => uf.transform(text).replace('\u{FF1A}', "\u{3000}"),
+                    // Braille colon `⠒` is 1 cell wide; replace with Braille blank `\u{2800}`.
+                    UnicodeFont::Braille => uf.transform(text).replace('\u{2812}', "\u{2800}"),
+                    _ => uf.transform(&text.replace(':', " ")),
+                }
+            } else {
+                uf.transform(text)
+            };
+            vec![rendered]
+        }
         BigFontStyle::Mini => render_3row_from_fn(text, mini_glyph, hide_colons),
         BigFontStyle::Thin => render_3row_from_fn(text, thin_glyph, hide_colons),
         BigFontStyle::Led => render_4row_from_fn(text, led_glyph, hide_colons),
@@ -183,7 +241,32 @@ pub fn render_big_text_fit_with_blink(
 ) -> Vec<String> {
     let max_w = max_width as usize;
     let max_h = max_height as usize;
-    if preferred == BigFontStyle::System || max_h < 3 || max_w == 0 {
+    if preferred == BigFontStyle::System || max_w == 0 {
+        let plain = if hide_colons {
+            text.replace(':', " ")
+        } else {
+            text.to_string()
+        };
+        return vec![plain];
+    }
+    if matches!(preferred, BigFontStyle::Unicode(_)) {
+        let lines = render_big_text_with_options(text, preferred, hide_colons);
+        let rendered_w = lines
+            .iter()
+            .map(|l| UnicodeWidthStr::width(l.as_str()))
+            .max()
+            .unwrap_or(0);
+        if rendered_w <= max_w {
+            return lines;
+        }
+        let plain = if hide_colons {
+            text.replace(':', " ")
+        } else {
+            text.to_string()
+        };
+        return vec![plain];
+    }
+    if max_h < 3 {
         let plain = if hide_colons {
             text.replace(':', " ")
         } else {
@@ -201,14 +284,22 @@ pub fn render_big_text_fit_with_blink(
     };
 
     let lines = render_big_text_with_options(text, candidate, hide_colons);
-    let rendered_w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    let rendered_w = lines
+        .iter()
+        .map(|l| UnicodeWidthStr::width(l.as_str()))
+        .max()
+        .unwrap_or(0);
     if rendered_w <= max_w {
         return lines;
     }
 
     if max_h >= 4 && candidate != BigFontStyle::Compact {
         let compact = render_big_text_with_options(text, BigFontStyle::Compact, hide_colons);
-        let compact_w = compact.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+        let compact_w = compact
+            .iter()
+            .map(|l| UnicodeWidthStr::width(l.as_str()))
+            .max()
+            .unwrap_or(0);
         if compact_w <= max_w {
             return compact;
         }
@@ -884,5 +975,63 @@ mod tests {
             }
             seen.push((style, rendered));
         }
+    }
+
+    #[test]
+    fn test_unicode_clock_fonts_cycle_blink_and_fallback() {
+        let _lock = crate::unicode_font::UNICODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        struct ResetGuard;
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                crate::unicode_font::set_unicode_fonts_override(None);
+            }
+        }
+        let _guard = ResetGuard;
+        crate::unicode_font::set_unicode_fonts_override(Some(true));
+
+        // CLOCK_CYCLE has 17 styles and next()/prev() form a clean closed ring.
+        assert_eq!(BigFontStyle::CLOCK_CYCLE.len(), 17);
+        let mut cur = BigFontStyle::CLOCK_CYCLE[0];
+        for &expected in BigFontStyle::CLOCK_CYCLE {
+            assert_eq!(cur, expected);
+            assert_eq!(cur.next().prev(), cur);
+            assert_eq!(BigFontStyle::parse(cur.name()), Some(cur));
+            cur = cur.next();
+        }
+        assert_eq!(cur, BigFontStyle::CLOCK_CYCLE[0]);
+
+        // Aliases & non-cycle Unicode fonts still parse (for banners/widgets).
+        assert_eq!(
+            BigFontStyle::parse("bubble-dark"),
+            Some(BigFontStyle::Unicode(UnicodeFont::CircledDark))
+        );
+        assert_eq!(
+            BigFontStyle::parse("fraktur"),
+            Some(BigFontStyle::Unicode(UnicodeFont::Fraktur))
+        );
+
+        // Jitter-free colon blink preserves exact display width across all 9 Unicode clock fonts.
+        for &style in &BigFontStyle::CLOCK_CYCLE[8..] {
+            let on = render_big_text_with_options("12:34:56 PM", style, false);
+            let off = render_big_text_with_options("12:34:56 PM", style, true);
+            assert_eq!(on.len(), 1);
+            assert_eq!(off.len(), 1);
+            assert_eq!(
+                UnicodeWidthStr::width(on[0].as_str()),
+                UnicodeWidthStr::width(off[0].as_str()),
+                "blink display-width mismatch for {:?}",
+                style
+            );
+            assert_ne!(on[0], "12:34:56 PM", "{:?} should transform digits", style);
+        }
+
+        // Bare-TTY degrade when unicode_fonts_enabled() is false.
+        crate::unicode_font::set_unicode_fonts_override(Some(false));
+        assert_eq!(
+            render_big_text("12:34", BigFontStyle::Unicode(UnicodeFont::DoubleStruck)),
+            vec!["12:34".to_string()]
+        );
     }
 }

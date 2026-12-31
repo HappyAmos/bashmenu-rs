@@ -39,11 +39,14 @@ layout families, see [HTML Layouts Reference — Modal Slots](layouts.md#modal-o
 ---
 
 <a id="big-font-engine"></a>
-## 2. 8-Style Big-Font Engine & Responsive Fallback
+## 2. Big-Font Engine (8 Multi-Row + 25 Unicode) & Responsive Fallback
 
 Both `<object type="clock" />` and `<object type="banner" />` (and the
 interactive `{clock}` modal) share a zero-dependency ANSI/Unicode block-glyph
-font engine with 8 styles:
+font engine supporting **8 multi-row/plain styles** plus all **25 single-row
+Unicode font styles** (`1` row tall; see
+[macros.md — Unicode Font Styles](macros.md#unicode-fonts), degrading cleanly
+to plain text on bare Linux TTYs without `/dev/fb0` TTF active):
 
 | Style (`font` / `style`) | Aliases | Height | Appearance |
 | :--- | :--- | :--- | :--- |
@@ -55,13 +58,20 @@ font engine with 8 styles:
 | `block` | `half`, `half-block` | 4 rows | Bold retro half-block glyphs (bare-TTY safe). |
 | `compact` | `quad`, `quadrant` | 4 rows | Half-width 2×2 quadrant-block glyphs. |
 | `tall` | `banner`, `big` | 7 rows | Solid full-block banner glyphs (bare-TTY safe). |
+| *(25 Unicode styles)* | see [macros.md](macros.md#unicode-fonts) | 1 row | Single-row Unicode transform (`double`, `wide`, `serif-bold`, `sup`, `sub`, `circled`, `circled-dark`, `flip`, `braille`, etc.; plain text on bare TTY without TTF). |
+
+In `{clock}` (`b` forward / `B` backward) and `themeedit`
+(`Widgets: -> <clock-id> -> Font`), cycling steps through a curated **17-font
+clock cycle**: the 8 built-in styles above plus 9 digit-capable Unicode styles
+(`double`, `wide`, `serif-bold`, `sup`, `sub`, `circled`, `circled-dark`,
+`flip`, `braille`).
 
 ### Natural `height="auto"` Sizing
 
 When a `<tbody>` (or nested child section) uses `height="auto"` around a big
-widget, the solver reserves the font's natural height (`1` for `system`; `3`
-for `mini` and `thin`; `4` for `led`, `led-bold`, `block`, and `compact`; `7`
-for `tall`). For `<object type="clock" />`:
+widget, the solver reserves the font's natural height (`1` for `system` and
+Unicode styles; `3` for `mini` and `thin`; `4` for `led`, `led-bold`, `block`,
+and `compact`; `7` for `tall`). For `<object type="clock" />`:
 
 - `date="true"` adds **`+1` row** (e.g., `2` for `system`, `4` for
   `mini`/`thin`, `5` for `led`).
@@ -103,7 +113,7 @@ Embeds a live clock inside a `<td>` (or directly in `<body>`). Clicking a live
 | Attribute | Values | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `id` | string | `clock` | Unique ID (`clock`, `clock_2`, … when omitted) for `widget-clocks.<id>` overrides. |
-| `font` / `style` | 8 big-font names | `led` | Clock font style (`system` renders 1-row plain text). |
+| `font` / `style` | 8 big-font + 25 Unicode names | `led` | Clock font style (`system` and Unicode styles render 1-row text; `{clock}` `b`/`B` cycles 17 curated clock fonts). |
 | `format` | `12h`, `24h` | `24h` | 12-hour or 24-hour clock format. |
 | `seconds` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Include `:SS` seconds in output. |
 | `blink` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Jitter-free blinking `:` separators. |
@@ -142,7 +152,7 @@ Default font is `block` and default color token is `accent`.
 | Attribute | Values | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `text` / `data` | string | `""` | Text to render (expands `{locale.<key>}`, `{menu.*}`, and safe placeholders; `{command:...}`/`{cmd:...}` are blocked). Render fallback order: `text` → `data` → inner `<td>` text. |
-| `font` / `style` | 8 big-font names | `block` | Banner font style. |
+| `font` / `style` | 8 big-font + 25 Unicode names | `block` | Banner font style. |
 | `align` | `left`, `center`, `right`, `start`, `end` | `start` | Horizontal alignment inside the cell (`middle` aliases `center`; `style="text-align: ..."` supported; inherits enclosing `<td>`/`<tr>`/`<tbody>` `align` when omitted). |
 | `valign` | `top`, `middle`, `bottom` | `middle` | Vertical alignment inside the cell (`center` aliases `middle`; `style="vertical-align: ..."` supported; inherits enclosing `<td>`/`<tr>`/`<tbody>` `valign` when omitted). |
 | `token` / `color-token` | theme token name | `accent` | Theme color token used for banner glyphs. |

@@ -15,9 +15,11 @@ use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEven
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
+use unicode_width::UnicodeWidthStr;
 
 use crate::big_font::{render_big_text_fit_with_blink, BigFontStyle};
 use crate::style::ResolvedThemeStyles;
+use crate::unicode_font::unicode_fonts_enabled;
 
 /// Default outer modal dimensions (kept in lockstep with `defaults/layouts/modal-clock.html`).
 /// Width 74 (68 inner cols) fits `"12:34:56 PM"` (66 cols) in `led`/`led-bold`/`block`/`tall`,
@@ -510,8 +512,12 @@ impl ClockModal {
                 return ClockAction::None;
             }
             KeyCode::Char('q') | KeyCode::Char('Q') => return ClockAction::Close,
-            KeyCode::Char('b') | KeyCode::Char('B') => {
+            KeyCode::Char('b') => {
                 self.state.font = self.state.font.next();
+                return ClockAction::None;
+            }
+            KeyCode::Char('B') => {
+                self.state.font = self.state.font.prev();
                 return ClockAction::None;
             }
             KeyCode::Char('m') | KeyCode::Char('M') => {
@@ -822,7 +828,18 @@ impl ClockModal {
                     ClockTab::Clock => {
                         let now = bashmenu_core::current_local_clock();
                         let t = now.format_time(self.state.use_12h, self.state.show_seconds, false);
-                        let d = now.format_date_line();
+                        let raw_date = now.format_date_line();
+                        let d = match self.state.font {
+                            BigFontStyle::Unicode(uf) if unicode_fonts_enabled() => {
+                                let styled = uf.transform(&raw_date);
+                                if UnicodeWidthStr::width(styled.as_str()) <= w {
+                                    styled
+                                } else {
+                                    raw_date
+                                }
+                            }
+                            _ => raw_date,
+                        };
                         (
                             t,
                             d,
@@ -890,14 +907,14 @@ impl ClockModal {
                     if y >= r.y + digit_h {
                         break;
                     }
-                    let lw = line.chars().count().min(w) as u16;
+                    let lw = UnicodeWidthStr::width(line.as_str()).min(w) as u16;
                     let x = r.x + r.width.saturating_sub(lw) / 2;
                     buf.set_stringn(x, y, line, w, main_style);
                 }
 
                 if r.height >= 2 {
                     let sub_y = r.y + r.height - 1;
-                    let sw = subtitle.chars().count().min(w) as u16;
+                    let sw = UnicodeWidthStr::width(subtitle.as_str()).min(w) as u16;
                     let sx = r.x + r.width.saturating_sub(sw) / 2;
                     buf.set_stringn(sx, sub_y, &subtitle, w, styles.help_text);
                 }
@@ -988,7 +1005,7 @@ impl ClockModal {
                 match self.state.tab {
                     ClockTab::Clock => {
                         let info =
-                            "Fonts: system, mini, thin, led, led-bold, block, compact, tall";
+                            "b/B: 8 big + 9 Unicode fonts (double, wide, circled, flip...)";
                         let iw = info.len().min(w) as u16;
                         let ix = r.x + r.width.saturating_sub(iw) / 2;
                         buf.set_stringn(ix, r.y, info, w, styles.help_text);
