@@ -84,7 +84,7 @@ translations, provide feedback, etc.
     CP437 ASCII picker, and split-screen live preview.
   - `bashedit`: Terminal text editor with universal clipboard, limited syntax
     highlighting, and auto-indent.
-  - `bmpager`: Terminal pager with Markdown/HTML parsing, 25 Unicode font tags,
+  - `bmpager`: Terminal pager with Markdown/HTML parsing, 27 Unicode font tags,
     multi-line `<br/>` table cells, code block framing, hyperlinks, inline
     image support (full-resolution PNGs in Kitty, Ghostty, and WezTerm, plus
     single-pass `/dev/fb0` pixel PNGs on Linux consoles and Unicode half-block
@@ -361,10 +361,11 @@ integer math with live `HEX`/`DEC`/`OCT`/`BIN` readouts), and **Convert** (Text
 encoding, 6 unit categories, and `A : B = C : D` ratio solver) modes.
 
 The built-in clock (`bm --clock` / `{clock}`) includes **Clock**, **Stopwatch**
-(with lap splits), and **Timer** modes using the big-font engine (8 built-in
-styles `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`
-plus all 25 single-row Unicode font styles, with `b`/`B` cycling 17 curated
-clock fonts and clean plain-text fallback on bare Linux TTYs without TTF),
+(with lap splits), and **Timer** modes using the big-font engine (9 built-in
+styles `system`, `mini`, `thin`, `retro`, `led`, `led-bold`, `block`,
+`compact`, `tall` plus all 27 single-row Unicode font styles, with `b`/`B`
+cycling 20 curated clock fonts; `retro` falls back to `thin` and Unicode styles
+to plain text on bare Linux TTYs without TTF),
 continues ticking in the background with a live status gutter badge (`SW` /
 `TMR`), and fires toast, flashing badge, ASCII BEL, SSH-aware OSC desktop
 notifications, and local speaker chimes when a countdown finishes (mute with

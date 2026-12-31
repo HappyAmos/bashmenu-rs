@@ -525,14 +525,14 @@ Toggle whitespace visibility (spaces as dots, tabs as arrows).
 Open CP437 / ASCII character table modal viewer.
 .TP
 .B F4
-Open the full 4-tab Color Picker (\fB256 Palette\fR, \fBTrueColor\fR HSV, \fBHex Code\fR, and \fBTheme\fR, plus wallpaper-derived swatches) and insert the selected color code at the cursor as a single undoable edit.
+Open the full 4-tab Color Picker (\fB256 Palette\fR, \fBTrueColor\fR HSV, \fBHex Code\fR, and \fBTheme\fR, which includes \fBgradient.start\fR/\fBgradient.end\fR for active gradients, plus \fB[F3] Derive From Background\fR swatches from wallpaper images or procedural gradients) and insert the selected color code at the cursor as a single undoable edit.
 .TP
 .B F5
 Show modal with available placeholders and macros.
 .TP
 .B F6
 View Markdown preview via bmpager --markdown --no-file in safe mode ({command:...} blocked). Press \fBShift+F6\fR (clickable as \fB⇧F6 MD!\fR on row 1 of the help gutter, or legacy \fBF16\fR on bare Linux TTYs / \fBF18\fR on xterm) to preview with {command:...} execution allowed.
-Both preview modes support all 25 Unicode font tags (\fB[font=...]\fR /
+Both preview modes support all 27 Unicode font tags (\fB[font=...]\fR /
 \fB[ufont=...]\fR and \fB<font face="...">\fR / \fBfont="..."\fR) and
 multi-line \fB<br>\fR/\fB<br/>\fR/\fB<br />\fR Markdown table cells.
 .TP
@@ -650,7 +650,7 @@ Cycle or jump between live activity preview tabs (1 Menu, 2 Text Editor, 3 Popup
 Open Background Wallpaper Configuration modal (Image, Opacity, Scaling, Mode, Clustering, Quantization; preserves any existing \fBbackground.renderer\fR setting).
 .TP
 .B F5
-Auto-derive harmonious 256-color palette (including plugin text color) from the configured wallpaper image.
+Auto-derive harmonious 256/16/8-color palette (including plugin text color) from the active wallpaper image or procedural gradient background (falling back to the Main Menu palette when neither is active).
 .TP
 .B F6, Ctrl+N
 Create a new theme using the monochrome base palette.
@@ -693,7 +693,7 @@ directly to the framebuffer. \fBbmpager\fR intentionally omits background
 wallpapers for maximum text readability and falls back automatically to Unicode
 half-blocks on other terminals, in non-TTY pipes, or when
 \fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR is set.
-Supports all 25 Unicode font tags (\fB[font=...]\fR / \fB[ufont=...]\fR and
+Supports all 27 Unicode font tags (\fB[font=...]\fR / \fB[ufont=...]\fR and
 \fB<font face="...">\fR / \fBfont="..."\fR, with automatic plain-ASCII
 fallback on bare Linux TTYs without \fI/dev/fb0\fR TTF) and multi-line
 \fB<br>\fR/\fB<br/>\fR/\fB<br />\fR Markdown table cells.
@@ -907,9 +907,8 @@ including \fImodal-clock.html\fR, \fImodal-datepicker.html\fR,
 \fI{locale.<key>}\fR, \fI{menu.*}\fR, and safe placeholder expansion—\fI{command:...}\fR/\fI{cmd:...}\fR
 are blocked for safety and render performance; \fBfont\fR/\fBstyle\fR), and
 \fB<object type="spinner" />\fR (\fBstyle\fR, \fBlabel\fR, \fBalign\fR, \fBtoken\fR),
-with clocks and banners powered by an 8-style
-font engine (\fBsystem\fR, \fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR,
-\fBtall\fR) with automatic responsive fallback (stepping fonts taller than 3 rows down to \fBmini\fR at height 3, and falling back to plain single-line text below 3 rows). In \fImenu*.html\fR layouts,
+with clocks and banners powered by a big-font engine (9 built-in styles: \fBsystem\fR, \fBmini\fR, \fBthin\fR, \fBretro\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR,
+\fBtall\fR, plus all 27 single-row Unicode font styles; \fBretro\fR degrades to \fBthin\fR and Unicode styles to plain text on bare Linux TTYs without TTF) with automatic responsive fallback (stepping fonts taller than 3 rows down to \fBmini\fR at height 3, and falling back to plain single-line text below 3 rows). In \fImenu*.html\fR layouts,
 \fB<head><title>...</title></head>\fR is HTML document metadata only (not
 rendered on screen); use \fB<object type="banner" text="{menu.title}" />\fR or
 static \fB<td>...</td>\fR cells inside \fB<tbody>\fR to render dynamic headers
@@ -918,7 +917,7 @@ with \fI{menu.title}\fR, \fI{menu.item}\fR, \fI{menu.data}\fR, \fI{menu.path}\fR
 \fI{locale.<key>}\fR, and safe BashMenu placeholders. Static layout cells (\fB<td>...</td>\fR, \fB<p>...</p>\fR, \fB<div>...</div>\fR, and headings) also render BBCode and inline HTML formatting (\fB<b>\fR/\fB<strong>\fR, \fB<i>\fR/\fB<em>\fR, \fB<u>\fR, \fB<s>\fR/\fB<del>\fR/\fB<strike>\fR), stripping tags for horizontal alignment and \fBwidth="auto"\fR sizing, and default to \fBoverflow="wrap"\fR (measuring wrapped line counts when \fBheight="auto"\fR is used; set \fBoverflow="truncate"\fR / \fB"nowrap"\fR or \fBoverflow="marquee"\fR to opt out, while \fBdata-slot\fR cells still default to \fBtruncate\fR). Layout elements (\fB<tbody>\fR, \fB<thead>\fR, \fB<tfoot>\fR, \fB<tr>\fR, \fB<td>\fR, \fB<th>\fR, \fB<col>\fR, \fB<object>\fR, \fB<p>\fR, \fB<div>\fR, etc.) also support \fBpadding\fR (1, 2, or 4 non-negative integers: \fIn\fR, \fIv h\fR, or \fIt r b l\fR) and \fBborder="left"\fR / \fB"right"\fR column dividers (connecting to surrounding horizontal borders via themed T-junctions).
 Container-scoped \fBalign="left|center|right|start|end"\fR (alias \fBmiddle\fR; or \fBstyle="text-align: ..."\fR) and \fBvalign="top|middle|bottom"\fR (alias \fBcenter\fR; or \fBstyle="vertical-align: ..."\fR) apply across \fB<body>\fR (vertically centered by default when \fBmax-height\fR is set), \fB<tbody>\fR/\fB<thead>\fR/\fB<tfoot>\fR, \fB<tr>\fR, \fB<td>\fR/\fB<th>\fR/\fB<col>\fR, \fB<object>\fR, \fB<hr>\fR (\fBvalign\fR only), standalone \fB<row>\fR, \fB<widget>\fR, and generic block tags (\fB<div>\fR, \fB<p>\fR, \fB<blockquote>\fR, \fB<form>\fR, \fB<center>\fR, etc.) to direct contents only without bleeding into nested containers; explicit child values override their parent. General cells default to top-start, \fB<object type="clock|banner|spinner">\fR defaults to \fBvalign="middle"\fR and \fBalign="start"\fR (inheriting enclosing cell/row/section \fBalign\fR), and date/time picker modals default to \fBcenter\fR/\fBmiddle\fR on calendar and time slots and \fBcenter\fR/\fBtop\fR on preview and footer slots. Using \fBheight="auto"\fR uses two-tier vertical allocation: rigid sections
 (fixed, percent, and non-scrollable \fBheight="auto"\fR sections such as
-\fB<object type="clock" />\fR and \fB<object type="banner" />\fR at \fB1\fR row for \fBsystem\fR, \fB3\fR rows for \fBmini\fR/\fBthin\fR, \fB4\fR rows for \fBled\fR/\fBled-bold\fR/\fBblock\fR/\fBcompact\fR, or
+\fB<object type="clock" />\fR and \fB<object type="banner" />\fR at \fB1\fR row for \fBsystem\fR and Unicode styles, \fB3\fR rows for \fBmini\fR/\fBthin\fR/\fBretro\fR, \fB4\fR rows for \fBled\fR/\fBled-bold\fR/\fBblock\fR/\fBcompact\fR, or
 \fB7\fR rows for \fBtall\fR, plus \fB+1\fR for \fBclock\fR \fBdate="true"\fR, \fB#plugins\fR,
 \fB<hr />\fR, and static rows) claim their natural height first, while
 scrollable \fBheight="auto"\fR sections such as \fB#menu\fR take remaining space
@@ -1052,7 +1051,7 @@ Text encoding (\fBTXT\fR <-> \fBHEX\fR/\fBBIN\fR/\fBOCT\fR/\fBDEC\fR/\fBBase64\f
 .PP
 Customize its layout via \fIdefaults/layouts/modal-calculator.html\fR (\fIsettings.calculator_layout\fR / \fItheme.calculator_layout\fR, or "Calculator Layout" in \fBthemeedit\fR).
 .SS Built-in Popup Clock & Timer (--clock / {clock})
-Launch directly via \fBbashmenu --clock\fR, bind \fB{clock}\fR in menus or shortcuts, or click a live \fB<object type="clock" />\fR widget in a menu layout. Press \fBTab\fR / \fBShift+Tab\fR (or click a tab) to switch between three modes, \fBb\fR/\fBB\fR to cycle forward/backward through 17 clock font styles (the 8 built-in fonts \fBsystem\fR, \fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR, \fBtall\fR plus 9 digit-capable Unicode fonts \fBdouble\fR, \fBwide\fR, \fBserif-bold\fR, \fBsup\fR, \fBsub\fR, \fBcircled\fR, \fBcircled-dark\fR, \fBflip\fR, \fBbraille\fR; all 25 Unicode font styles are accepted in layouts and themes, degrading cleanly to plain text on bare Linux TTYs without TTF), \fBCtrl+C\fR/\fBc\fR to copy the readout, and \fBEsc\fR/\fBq\fR (or \fB[X]\fR) to close while keeping active stopwatches and timers running in the background (displayed as \fBSW MM:SS\fR or \fBTMR MM:SS\fR in the status gutter).
+Launch directly via \fBbashmenu --clock\fR, bind \fB{clock}\fR in menus or shortcuts, or click a live \fB<object type="clock" />\fR widget in a menu layout. Press \fBTab\fR / \fBShift+Tab\fR (or click a tab) to switch between three modes, \fBb\fR/\fBB\fR to cycle forward/backward through 20 clock font styles (the 9 built-in fonts \fBsystem\fR, \fBmini\fR, \fBthin\fR, \fBretro\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR, \fBtall\fR plus 11 digit-capable Unicode fonts \fBdouble\fR, \fBwide\fR, \fBserif-bold\fR, \fBsup\fR, \fBsub\fR, \fBcircled\fR, \fBbubble-dark\fR [alias \fBcircled-dark\fR], \fBflip\fR, \fBbraille\fR, \fBoutlined\fR, \fBsegmented\fR; all 27 Unicode font styles are accepted in layouts and themes, \fBretro\fR degrades to \fBthin\fR and Unicode styles to plain text on bare Linux TTYs without TTF), \fBCtrl+C\fR/\fBc\fR to copy the readout, and \fBEsc\fR/\fBq\fR (or \fB[X]\fR) to close while keeping active stopwatches and timers running in the background (displayed as \fBSW MM:SS\fR or \fBTMR MM:SS\fR in the status gutter).
 .IP \(bu 2
 .B Clock mode:
 Live big-digit time with blinking colons and date subtitle; \fBt\fR/\fBT\fR toggles 12h/24h format and \fBs\fR/\fBS\fR toggles seconds.
@@ -1074,7 +1073,7 @@ TTY or \fI/dev/fb0\fR. Returning to \fBbashmenu\fR displays the
 double-chiming; over SSH, \fI\ex07\fR and OSC desktop alerts wait until
 \fBbashmenu\fR reclaims the TTY.
 .PP
-Customize its layout via \fIdefaults/layouts/modal-clock.html\fR (default \fI74×23\fR with \fBdisplay\fR height \fI8\fR so all 8 fonts, including \fBtall\fR and 12-hour \fI12:34:56 PM\fR, render natively; \fIsettings.clock_layout\fR / \fItheme.clock_layout\fR, or "Clock Layout" in \fBthemeedit\fR).
+Customize its layout via \fIdefaults/layouts/modal-clock.html\fR (default \fI74×23\fR with \fBdisplay\fR height \fI8\fR so all 9 built-in fonts, including \fBtall\fR and 12-hour \fI12:34:56 PM\fR, render natively; \fIsettings.clock_layout\fR / \fItheme.clock_layout\fR, or "Clock Layout" in \fBthemeedit\fR).
 .SS Built-in Date & Time Pickers (\-\-date\-picker, \-\-time\-picker, \-\-datetime\-picker)
 Launch the modular calendar and time spinner pickers standalone with
 \fBbashmenu \-\-date\-picker\fR (\fIYYYY\-MM\-DD\fR),
@@ -1598,14 +1597,19 @@ Applies foreground color <c>. Supported values (case-insensitive): named ANSI co
 Applies background color <c> using any named ANSI color or TrueColor hex code (#RRGGBB or #RGB).
 .TP
 .B [font=<name>]text[/font], [ufont=<name>]text[/ufont]
-Applies one of 25 single-codepoint Unicode font styles: Math Alphanumeric
+Applies one of 27 single-codepoint Unicode font styles: Math Alphanumeric
 (\fBserif-bold\fR, \fBserif-italic\fR, \fBserif-bold-italic\fR, \fBsans\fR,
 \fBsans-bold\fR, \fBsans-italic\fR, \fBsans-bold-italic\fR, \fBscript\fR,
 \fBscript-bold\fR, \fBfraktur\fR, \fBfraktur-bold\fR, \fBdouble\fR,
-\fBmono\fR) and Stylized & Fun (\fBwide\fR, \fBsmallcaps\fR, \fBsup\fR,
+\fBmono\fR), Stylized & Fun (\fBwide\fR, \fBsmallcaps\fR, \fBsup\fR,
 \fBsub\fR, \fBcircled\fR, \fBbubble-dark\fR, \fBsquared\fR, \fBsquared-dark\fR,
-\fBparen\fR, \fBflip\fR, \fBbraille\fR, \fBrunic\fR), plus common aliases (see
-\fIassets/docs/macros.md\fR). Measures double-width \fBwide\fR text and
+\fBparen\fR, \fBflip\fR, \fBbraille\fR, \fBrunic\fR), and Legacy Computing
+(\fBoutlined\fR, \fBsegmented\fR; note that \fB7seg\fR maps to \fBsegmented\fR
+in \fB[font=...]\fR/\fB<font>\fR and to 4-row \fBled\fR in clock/banner
+widgets), plus common aliases (see \fIassets/docs/macros.md\fR). Covered by
+bundled SIL OFL 1.1 \fIBabelStonePseudographica\fR and \fIFairfaxHD\fR
+(\fBU+1FB00\-U+1FBFF\fR and \fBU+1CC00\-U+1CEBF\fR, including Large Type
+Pieces \fBU+1CE1A\-U+1CE50\fR used by the 3-row \fBretro\fR big font). Measures double-width \fBwide\fR text and
 reversed \fBflip\fR runs accurately, preserves nested styles on mismatched
 \fB[/font]\fR closes, and automatically falls back to plain ASCII on bare
 Linux TTYs (\fBTERM=linux\fR) without \fI/dev/fb0\fR TTF rendering active.

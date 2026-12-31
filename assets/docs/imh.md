@@ -297,7 +297,7 @@ and form elements:
 - **Multi-line table cells & Unicode fonts:** Markdown table cells treat
   `<br>`, `<br/>`, `<br />`, and hard line breaks as real multi-line breaks
   (in both `[IMH]` and `bmpager`), and `[IMH]` preserves active BBCode and
-  `[font=<name>]` formatting across `<br/>` breaks inside a cell. All **25
+  `[font=<name>]` formatting across `<br/>` breaks inside a cell. All **27
   Unicode font styles** (`[font=<name>]` / `[ufont=<name>]` and
   `<font face="<name>">` / `font="<name>"`) are supported; see
   [macros.md — Unicode Font Styles](macros.md#unicode-fonts).

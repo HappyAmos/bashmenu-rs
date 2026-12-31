@@ -195,10 +195,11 @@ bashmenu-rs/
     `kitty_free_all_images_sequence`, and `query_terminal_cell_pixel_size`)
     used by `bmpager` for inline Markdown images (`id >= 100`).
 - **Unicode Font Engine (`unicode_font.rs`, `bbcode.rs`, `layout/parser.rs`)**:
-  - Maps ASCII letters, digits, and selected punctuation into **25**
-    single-codepoint Unicode styles (13 Math Alphanumeric + 12 stylized/fun, no
-    combining marks) for BBCode `[font=<name>]...[/font]` / `[ufont=...]` and
-    HTML `<font face|name|font="...">` or `font=` / `unicode-font=` attributes.
+  - Maps ASCII letters, digits, and selected punctuation into **27**
+    single-codepoint Unicode styles (13 Math Alphanumeric + 12 stylized/fun + 2
+    Legacy Computing: `outlined`, `segmented`; no combining marks) for BBCode
+    `[font=<name>]...[/font]` / `[ufont=...]` and HTML
+    `<font face|name|font="...">` or `font=` / `unicode-font=` attributes.
     Handles double-width `wide` columns and reversed `flip` runs in
     `visible_text_len()` / `truncate_to_width()`, and auto-falls back to plain
     ASCII on bare Linux TTYs (`TERM=linux`) when `/dev/fb0` TTF is inactive.
@@ -209,9 +210,10 @@ bashmenu-rs/
     consoles, paired with `fb_font.rs` (`fontdue` TrueType/OpenType rasterizer
     via `settings.framebuffer_font` / `BASHMENU_FB_FONT`, alpha-blended over
     full-resolution wallpapers, with sibling `Bold`/`Italic`/`BoldItalic`
-    variant discovery, `Modifier::ITALIC` + faux-bold fallback, up to 3
-    Unicode/Math fallback fonts plus Nerd Font PUA fallback, bundled SIL OFL
-    1.1 `JetBrainsMonoNerdFontMono` and `JuliaMono` under `defaults/fonts/`
+    variant discovery, `Modifier::ITALIC` + faux-bold fallback, up to 4
+    Unicode/Math/Legacy fallback fonts plus Nerd Font PUA fallback, bundled SIL
+    OFL 1.1 `JetBrainsMonoNerdFontMono`, `JuliaMono`,
+    `BabelStonePseudographica`, and `FairfaxHD` under `defaults/fonts/`
     (auto-registered with `fontconfig` via symlink + `fc-cache -f` on Linux/BSD
     and `.deb` installs), centered ASCII fallback for wide/fullwidth characters
     (`U+FF01..=U+FF5E`, blank `U+3000`) in both TTF and 8x16 bitmap modes,
@@ -318,7 +320,7 @@ bashmenu-rs/
   fallback for PNG/JPEG/WebP/animated GIF/SVG/SVGZ and non-TTY pipes or
   `BASHMENU_KITTY_GRAPHICS_DISABLE=1`, and opt-in `--remote-images` /
   `--base-dir`), intentional omission of background wallpapers for maximum
-  readability, 25 Unicode font tags, multi-line `<br/>` table cells,
+  readability, 27 Unicode font tags, multi-line `<br/>` table cells,
   `-i`/`--imh`/`--html`, `-t`/`--tty`, `--theme`,
   `--syntax`/`--no-syntax`, `-N`/`--no-save`, search navigation, and vim-like
   keybindings.

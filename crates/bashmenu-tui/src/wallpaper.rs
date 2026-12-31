@@ -1158,13 +1158,12 @@ struct ExtractedColor {
 pub type ImageSwatches = (Vec<u8>, Vec<(u8, u8, u8)>);
 
 /// Extracts visually sorted ANSI 256-color and 24-bit TrueColor RGB swatches
-/// (up to 256 each) from an image file for the interactive color picker.
-pub fn extract_image_swatches(image_path: &Path) -> Result<ImageSwatches, String> {
-    let dyn_img = image::open(image_path)
-        .map_err(|e| format!("Failed to open image '{}': {}", image_path.display(), e))?;
-    let rgb_img = dyn_img.to_rgb8();
+/// (up to 256 each) from an in-memory [`RgbImage`] for the interactive color picker.
+pub fn extract_swatches_from_rgb_image(rgb_img: &RgbImage) -> ImageSwatches {
+    let thumb_owned;
     let thumb = if rgb_img.width() > 160 || rgb_img.height() > 160 {
-        imageops::thumbnail(&rgb_img, 160, 160)
+        thumb_owned = imageops::thumbnail(rgb_img, 160, 160);
+        &thumb_owned
     } else {
         rgb_img
     };
@@ -1223,7 +1222,113 @@ pub fn extract_image_swatches(image_path: &Path) -> Result<ImageSwatches, String
     let mut swatches_rgb: Vec<(u8, u8, u8)> = ranked_rgb.into_iter().map(|(rgb, _)| rgb).collect();
     swatches_rgb.sort_by_key(|&(r, g, b)| sort_key(r, g, b));
 
-    Ok((swatches_256, swatches_rgb))
+    (swatches_256, swatches_rgb)
+}
+
+/// Extracts visually sorted ANSI 256-color and 24-bit TrueColor RGB swatches
+/// (up to 256 each) from an image file for the interactive color picker.
+pub fn extract_image_swatches(image_path: &Path) -> Result<ImageSwatches, String> {
+    let dyn_img = image::open(image_path)
+        .map_err(|e| format!("Failed to open image '{}': {}", image_path.display(), e))?;
+    let rgb_img = dyn_img.to_rgb8();
+    Ok(extract_swatches_from_rgb_image(&rgb_img))
+}
+
+/// Extracts visually sorted ANSI 256-color and 24-bit TrueColor RGB swatches
+/// from a procedural [`GradientConfig`], ensuring both endpoint colors are included.
+pub fn extract_gradient_swatches(gradient: &GradientConfig) -> ImageSwatches {
+    let rgb_img = render_gradient_image(160, 160, gradient);
+    let (mut swatches_256, mut swatches_rgb) = extract_swatches_from_rgb_image(&rgb_img);
+
+    let c1 = parse_gradient_rgb(&gradient.start, (30, 41, 59));
+    let c2 = parse_gradient_rgb(&gradient.end, (15, 23, 42));
+    for rgb in [c1, c2] {
+        let idx = rgb_to_xterm256(rgb.0, rgb.1, rgb.2);
+        if idx >= 16 && !swatches_256.contains(&idx) {
+            swatches_256.push(idx);
+        }
+        if !swatches_rgb.contains(&rgb) {
+            if swatches_rgb.len() >= 256 {
+                swatches_rgb.pop();
+            }
+            swatches_rgb.push(rgb);
+        }
+    }
+
+    let sort_key = |r: u8, g: u8, b: u8| -> (u8, u8, u32) {
+        let (h, s, _) = rgb_to_hsv(r, g, b);
+        let lum = (color_luminance(r, g, b) * 100.0) as u32;
+        if s < 0.12 {
+            (0, 0, lum)
+        } else {
+            let hue_band = ((h * 16.0).floor() as u8).min(15);
+            (1, hue_band, lum)
+        }
+    };
+    swatches_256.sort_by_key(|&idx| {
+        let (r, g, b) = indexed_to_rgb(idx);
+        sort_key(r, g, b)
+    });
+    swatches_rgb.sort_by_key(|&(r, g, b)| sort_key(r, g, b));
+
+    (swatches_256, swatches_rgb)
+}
+
+/// Returns the active [`GradientConfig`] for `theme` when a gradient is in use
+/// (either as the primary [`bashmenu_core::BackgroundType::Gradient`] background
+/// or as the `fallback_image: "gradient"` of an active
+/// [`bashmenu_core::BackgroundType::Image`] background). Returns `None` when
+/// the background is disabled or [`bashmenu_core::BackgroundType::Solid`].
+pub fn active_gradient_config(theme: &bashmenu_core::Theme) -> Option<GradientConfig> {
+    let wp = theme.wallpaper_config()?;
+    match wp.effective_type() {
+        bashmenu_core::BackgroundType::Gradient => Some(wp.gradient.unwrap_or_default()),
+        bashmenu_core::BackgroundType::Image
+            if wp
+                .fallback_image
+                .as_deref()
+                .is_some_and(|fb| fb.trim().eq_ignore_ascii_case("gradient")) =>
+        {
+            Some(wp.gradient.unwrap_or_default())
+        }
+        _ => None,
+    }
+}
+
+/// Resolves the active background swatch palette for `theme` using
+/// [`bashmenu_core::WallpaperConfig::effective_type()`] (respecting `enabled`,
+/// inferred gradients, `fallback_image: "gradient"`, and `Solid` mode).
+pub fn extract_theme_background_swatches(theme: &bashmenu_core::Theme) -> Option<ImageSwatches> {
+    let wp = theme.wallpaper_config()?;
+    match wp.effective_type() {
+        bashmenu_core::BackgroundType::Solid => None,
+        bashmenu_core::BackgroundType::Gradient => {
+            let grad = wp.gradient.unwrap_or_default();
+            Some(extract_gradient_swatches(&grad))
+        }
+        bashmenu_core::BackgroundType::Image => {
+            if let Some(resolved_wp) = wp
+                .image
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(resolve_wallpaper_path)
+            {
+                if let Ok(swatches) = extract_image_swatches(&resolved_wp) {
+                    return Some(swatches);
+                }
+            }
+            if wp
+                .fallback_image
+                .as_deref()
+                .is_some_and(|fb| fb.trim().eq_ignore_ascii_case("gradient"))
+            {
+                let grad = wp.gradient.unwrap_or_default();
+                return Some(extract_gradient_swatches(&grad));
+            }
+            None
+        }
+    }
 }
 
 /// Auto-derives a harmonious 256-color theme palette (`colors_256` map) from an image file.
@@ -1233,8 +1338,27 @@ pub fn derive_palette_from_image(
     let dyn_img = image::open(image_path)
         .map_err(|e| format!("Failed to open image '{}': {}", image_path.display(), e))?;
     let rgb_img = dyn_img.to_rgb8();
+    derive_palette_from_rgb_image(&rgb_img)
+}
+
+/// Auto-derives a harmonious 256-color theme palette (`colors_256` map) from a
+/// procedural [`GradientConfig`].
+pub fn derive_palette_from_gradient(
+    gradient: &GradientConfig,
+) -> Result<std::collections::HashMap<String, serde_json::Value>, String> {
+    let rgb_img = render_gradient_image(160, 160, gradient);
+    derive_palette_from_rgb_image(&rgb_img)
+}
+
+/// Auto-derives a harmonious 256-color theme palette (`colors_256` map) from an
+/// in-memory [`RgbImage`].
+pub fn derive_palette_from_rgb_image(
+    rgb_img: &RgbImage,
+) -> Result<std::collections::HashMap<String, serde_json::Value>, String> {
+    let thumb_owned;
     let thumb = if rgb_img.width() > 160 || rgb_img.height() > 160 {
-        imageops::thumbnail(&rgb_img, 160, 160)
+        thumb_owned = imageops::thumbnail(rgb_img, 160, 160);
+        &thumb_owned
     } else {
         rgb_img
     };

@@ -4,7 +4,8 @@
 //! Remaps ASCII letters, digits, and selected punctuation into single-codepoint
 //! Unicode blocks (Mathematical Alphanumeric Symbols, Fullwidth, Small Caps,
 //! Superscript/Subscript, Circled, Squared, Parenthesized, Upside-Down,
-//! Braille, and Elder Futhark Runes).
+//! Braille, Elder Futhark Runes, and Unicode 13.0–16.0 Legacy Computing
+//! Outlined Latin and 7-Segment/LCD Digits).
 //!
 //! All styles use single codepoints per character (no combining marks) so they
 //! render consistently in both GUI terminals and `/dev/fb0` framebuffer cells.
@@ -119,10 +120,14 @@ pub enum UnicodeFont {
     Braille,
     /// Elder Futhark Runes (`ᚺᛖᛚᛚᛟ`).
     Runic,
+    /// Legacy Computing Outlined / Hollow Latin (`𜳗𜳖𜳨𜳝 𜳱𜳲𜳳`, `U+1CCD6..U+1CCF9`).
+    Outlined,
+    /// Legacy Computing 7-Segment / LCD Digits (`🯱🯲:🯳🯴`, `U+1FBF0..U+1FBF9`).
+    Segmented,
 }
 
 impl UnicodeFont {
-    /// All 25 canonical font variants in display order.
+    /// All 27 canonical font variants in display order.
     pub const ALL: &'static [UnicodeFont] = &[
         Self::SerifBold,
         Self::SerifItalic,
@@ -149,6 +154,8 @@ impl UnicodeFont {
         Self::Flip,
         Self::Braille,
         Self::Runic,
+        Self::Outlined,
+        Self::Segmented,
     ];
 
     /// Parses a Unicode font name (case-insensitive, accepts common aliases).
@@ -195,6 +202,8 @@ impl UnicodeFont {
             "flip" | "upside-down" | "upsidedown" | "inverted" => Some(Self::Flip),
             "braille" => Some(Self::Braille),
             "runic" | "runes" | "futhark" | "elder-futhark" => Some(Self::Runic),
+            "outlined" | "hollow" | "retro-outline" | "retro-outlined" => Some(Self::Outlined),
+            "segmented" | "lcd" | "seven-seg" | "sevenseg" | "7seg" => Some(Self::Segmented),
             _ => None,
         }
     }
@@ -227,6 +236,8 @@ impl UnicodeFont {
             Self::Flip => "flip",
             Self::Braille => "braille",
             Self::Runic => "runic",
+            Self::Outlined => "outlined",
+            Self::Segmented => "segmented",
         }
     }
 
@@ -258,6 +269,8 @@ impl UnicodeFont {
             Self::Flip => map_flip(ch),
             Self::Braille => map_braille(ch),
             Self::Runic => map_runic(ch),
+            Self::Outlined => map_outlined(ch),
+            Self::Segmented => map_segmented(ch),
         }
     }
 
@@ -608,13 +621,29 @@ fn map_runic(ch: char) -> char {
     }
 }
 
+fn map_outlined(ch: char) -> char {
+    match ch {
+        'A'..='Z' => offset_char(0x1CCD6, ch as u8 - b'A'),
+        'a'..='z' => offset_char(0x1CCD6, ch as u8 - b'a'),
+        '0'..='9' => offset_char(0x1CCF0, ch as u8 - b'0'),
+        _ => ch,
+    }
+}
+
+fn map_segmented(ch: char) -> char {
+    match ch {
+        '0'..='9' => offset_char(0x1FBF0, ch as u8 - b'0'),
+        _ => ch,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_all_25_fonts_parse_roundtrip() {
-        assert_eq!(UnicodeFont::ALL.len(), 25);
+    fn test_all_27_fonts_parse_roundtrip() {
+        assert_eq!(UnicodeFont::ALL.len(), 27);
         for &font in UnicodeFont::ALL {
             assert_eq!(
                 UnicodeFont::parse(font.name()),
@@ -680,6 +709,16 @@ mod tests {
         assert_eq!(
             UnicodeFont::parse("elder_futhark"),
             Some(UnicodeFont::Runic)
+        );
+        assert_eq!(UnicodeFont::parse("hollow"), Some(UnicodeFont::Outlined));
+        assert_eq!(UnicodeFont::parse("lcd"), Some(UnicodeFont::Segmented));
+        assert_eq!(
+            UnicodeFont::Outlined.transform("Az09"),
+            "\u{1CCD6}\u{1CCEF}\u{1CCF0}\u{1CCF9}"
+        );
+        assert_eq!(
+            UnicodeFont::Segmented.transform("12:34"),
+            "\u{1FBF1}\u{1FBF2}:\u{1FBF3}\u{1FBF4}"
         );
         assert_eq!(UnicodeFont::parse("not-a-real-font"), None);
     }

@@ -98,15 +98,17 @@ bashedit path/to/file.txt
   help modal fallback if `bmpager` fails to launch).
 - **ASCII Table Picker (`F3`):** 16x16 CP437 character grid.
 - **Color Picker (`F4`):** Full 4-tab `themeedit`-parity picker (`256 Palette`,
-  `TrueColor` HSV, `Hex Code`, and `Theme`, plus background-derived swatches
-  when the active theme has a wallpaper) that inserts the chosen color code
-  (`0`–`255` or `#rrggbb`) at the cursor as a single undoable edit.
+  `TrueColor` HSV, `Hex Code`, and `Theme`—which includes `gradient.start` and
+  `gradient.end` for active gradients—plus background-derived swatches from
+  wallpaper images or procedural gradients via `[F3] Derive From Background`)
+  that inserts the chosen color code (`0`–`255` or `#rrggbb`) at the cursor as
+  a single undoable edit.
 - **Placeholders Reference (`F5`):** Live macro reference table.
 - **Markdown Reference & Preview (`F8` / `F6` / `Shift+F6`):** Quick
   formatting reference (`F8`) and live preview rendered in `bmpager`. `F6`
   expands placeholders in safe mode (`{command:...}` blocked by default),
   while `Shift+F6` (`⇧F6 MD!` in the help gutter, or `F16` / `F18` fallback)
-  enables `{command:...}` evaluation. Both preview modes support all **25
+  enables `{command:...}` evaluation. Both preview modes support all **27
   Unicode font tags** (`[font=<name>]` / `[ufont=<name>]` and
   `<font face="<name>">` / `font="<name>"`; see
   [macros.md — Unicode Font Styles](macros.md#unicode-fonts)) and multi-line

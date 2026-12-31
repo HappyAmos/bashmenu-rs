@@ -152,13 +152,14 @@ pub use unicode_font::{
     set_framebuffer_unicode_active, set_unicode_fonts_override, unicode_fonts_enabled, UnicodeFont,
 };
 pub use wallpaper::{
-    apply_buffer_tints, color_to_rgb, composite_buffer, composite_buffer_with_tints,
-    derive_palette_from_image, derive_palette_from_main_menu, downsample_color_value_to_16,
-    downsample_color_value_to_8, downsample_palette_to_16, downsample_palette_to_8,
-    extract_image_swatches, gradient_cache_key, render_gradient_image, resolve_wallpaper_path,
-    rgb_to_ansi16_name, rgb_to_ansi8_name, rgb_to_xterm256, supports_quadrant_blocks,
-    theme_has_main_menu_colors, TintRegion, WallpaperCell, WallpaperCompositor, WallpaperGrid,
-    ANSI16_NAMES, ANSI8_NAMES,
+    active_gradient_config, apply_buffer_tints, color_to_rgb, composite_buffer,
+    composite_buffer_with_tints, derive_palette_from_gradient, derive_palette_from_image,
+    derive_palette_from_main_menu, downsample_color_value_to_16, downsample_color_value_to_8,
+    downsample_palette_to_16, downsample_palette_to_8, extract_gradient_swatches,
+    extract_image_swatches, extract_theme_background_swatches, gradient_cache_key,
+    render_gradient_image, resolve_wallpaper_path, rgb_to_ansi16_name, rgb_to_ansi8_name,
+    rgb_to_xterm256, supports_quadrant_blocks, theme_has_main_menu_colors, TintRegion,
+    WallpaperCell, WallpaperCompositor, WallpaperGrid, ANSI16_NAMES, ANSI8_NAMES,
 };
 
 use std::io::Write;

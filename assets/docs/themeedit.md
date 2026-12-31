@@ -99,10 +99,16 @@ stays blank for non-color tokens or category headings.
 ## Color, Border, and Glyph Pickers
 
 - **Color Picker:** Supports `1: 256 Palette`, `2: TrueColor`, `3: Hex Code`,
-  and `4: Theme` tabs, plus `[F2] Apply to Base (1:Menu)` on override tabs
-  and `[F3] Derive From Background Image` when a wallpaper is configured.
-- **Auto-Derive (`F5`):** Derives palette colors from the configured
-  wallpaper image after confirmation.
+  and `4: Theme` tabs (which includes `gradient.start` and `gradient.end`
+  when an active gradient background is configured), plus
+  `[F2] Apply to Base (1:Menu)` on override tabs and
+  `[F3] Derive From Background` when a wallpaper image or procedural gradient
+  is active (extracting 256-color and TrueColor RGB swatches across `smooth`,
+  `dither`, `halftone`, and `scanlines` styles, plus `fallback_image:
+  "gradient"` when the image is missing).
+- **Auto-Derive (`F5`):** Derives a full 256/16/8-color palette from the
+  active wallpaper image or procedural gradient background (falling back to
+  the Main Menu palette when neither is active) after confirmation.
 - **ASCII Picker:** 16x16 CP437 grid for borders, dividers, and shadows.
 - **Glyph Search (`Ctrl+P`):** Searches Nerd Font and Emoji glyphs for
   icons and indicators.
@@ -172,10 +178,11 @@ stays blank for non-color tokens or category headings.
     collapsible `<clock-id>` sub-group under `Widgets:` (using `<object id="...">`
     lowercased, or `clock`, `clock_2`, … when omitted). Each clock lists
     `Format` (`12h` / `24h`), `Seconds` (`true` / `false`), `Blink` (`true` /
-    `false`), `Font` (cycles 17 clock fonts: the 8 built-in fonts `system`,
-    `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` plus 9
-    digit-capable Unicode styles `double`, `wide`, `serif-bold`, `sup`, `sub`,
-    `circled`, `circled-dark`, `flip`, `braille`), `Date` (`true` / `false`), `Align` (`left`, `center`,
+    `false`), `Font` (cycles 20 clock fonts: the 9 built-in fonts `system`,
+    `mini`, `thin`, `retro`, `led`, `led-bold`, `block`, `compact`, `tall`
+    plus 11 digit-capable Unicode styles `double`, `wide`, `serif-bold`,
+    `sup`, `sub`, `circled`, `bubble-dark` (alias `circled-dark`), `flip`,
+    `braille`, `outlined`, `segmented`), `Date` (`true` / `false`), `Align` (`left`, `center`,
     `right`), `Color Token` (`accent`, `title`, `text`, `highlight`,
     `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`), `Timezone`
     (`local` / `auto`, fixed UTC offsets like `UTC` or `UTC-5`, or IANA zone
@@ -218,7 +225,7 @@ stays blank for non-color tokens or category headings.
 | :--- | :--- |
 | `F1` | Open `themeedit.md` in `bmpager` (`[F1] Help`; modal fallback). |
 | `F2` | Open interactive theme picker modal. |
-| `F5` | Derive theme colors from wallpaper image. |
+| `F5` | Derive theme colors from active wallpaper image or gradient (Main Menu fallback). |
 | `F6` | Create a new theme. |
 | `F7` | Rename the current theme. |
 | `F8` | Delete the current theme (with confirmation). |

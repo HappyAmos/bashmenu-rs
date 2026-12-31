@@ -3,18 +3,21 @@
 //! Powers `<object type="clock" />`, `<object type="banner" />`, and the
 //! built-in `{clock}` modal (`Clock` / `Stopwatch` / `Timer`).
 //!
-//! Eight multi-row/plain styles plus all 25 single-row [`UnicodeFont`] styles are supported:
+//! Nine multi-row/plain styles plus all 27 single-row [`UnicodeFont`] styles are supported:
 //! - **`system`** (alias `plain`, `normal`, `tiny`, `1row`) — 1 row tall, plain terminal text
 //! - **`mini`** (alias `small`, `3row`) — 3 rows tall, compact half-block (`█▀▄ `, bare-TTY safe)
 //! - **`thin`** (alias `line`, `wire`) — 3 rows tall, cap-aligned box-drawing line-art
+//! - **`retro`** (alias `large-type`, `largetype`, `hp`) — 3 rows tall, Unicode 16.0 Legacy
+//!   Computing Large Type Pieces (`U+1CE1A..U+1CE50`; degrades to `thin` on bare TTYs)
 //! - **`led`** — 4 rows tall, crisp thin 7-segment digital LED (`▌▐▀▄ `, bare-TTY safe)
 //! - **`led-bold`** — 4 rows tall, chunky gapped 7-segment digital LED (`█▀▄ `, bare-TTY safe)
 //! - **`block`** (alias `half`) — 4 rows tall, bold retro half-block (`█▀▄ `, bare-TTY safe)
 //! - **`compact`** (alias `quad`) — 4 rows tall, half-width 2×2 quadrant blocks (`█▀▄▌▐▛▜▙▟▘▝▖▗▚▞`)
 //! - **`tall`** (alias `banner`) — 7 rows tall, solid full-block banner (`█`)
-//! - **Unicode fonts** (`double`, `wide`, `serif-bold`, `sup`, `sub`, `circled`, `circled-dark`,
-//!   `flip`, `braille`, plus all other [`UnicodeFont`] styles) — 1 row tall, degrades cleanly to
-//!   plain text when [`crate::unicode_font::unicode_fonts_enabled`] is false.
+//! - **Unicode fonts** (`double`, `wide`, `serif-bold`, `sup`, `sub`, `circled`, `bubble-dark`,
+//!   `flip`, `braille`, `outlined`, `segmented`, plus all other [`UnicodeFont`] styles) — 1 row
+//!   tall, degrades cleanly to plain text when [`crate::unicode_font::unicode_fonts_enabled`] is
+//!   false.
 
 use unicode_width::UnicodeWidthStr;
 
@@ -29,6 +32,8 @@ pub enum BigFontStyle {
     Mini,
     /// Cap-aligned 3-row box-drawing line-art font.
     Thin,
+    /// 3-row Unicode 16.0 Legacy Computing Large Type banner font (degrades to `thin` on bare TTY).
+    Retro,
     /// Crisp thin 7-segment digital LED (4 rows tall, bare-TTY safe).
     #[default]
     Led,
@@ -45,12 +50,13 @@ pub enum BigFontStyle {
 }
 
 impl BigFontStyle {
-    /// Curated 17-font cycle for `{clock}` (`b`/`B`): 8 built-in big fonts + 9 visually distinct
+    /// Curated 20-font cycle for `{clock}` (`b`/`B`): 9 built-in big fonts + 11 visually distinct
     /// digit-capable Unicode fonts.
     pub const CLOCK_CYCLE: &'static [BigFontStyle] = &[
         Self::System,
         Self::Mini,
         Self::Thin,
+        Self::Retro,
         Self::Led,
         Self::LedBold,
         Self::Block,
@@ -65,6 +71,8 @@ impl BigFontStyle {
         Self::Unicode(UnicodeFont::CircledDark),
         Self::Unicode(UnicodeFont::Flip),
         Self::Unicode(UnicodeFont::Braille),
+        Self::Unicode(UnicodeFont::Outlined),
+        Self::Unicode(UnicodeFont::Segmented),
     ];
 
     /// Parses a named font style (case-insensitive, with friendly aliases).
@@ -73,6 +81,7 @@ impl BigFontStyle {
             "system" | "plain" | "normal" | "tiny" | "1row" => Some(Self::System),
             "mini" | "small" | "3row" | "half-mini" => Some(Self::Mini),
             "thin" | "line" | "wire" => Some(Self::Thin),
+            "retro" | "large-type" | "large_type" | "largetype" | "hp" => Some(Self::Retro),
             "led" | "7seg" | "digital" => Some(Self::Led),
             "led-bold" | "led_bold" | "ledbold" => Some(Self::LedBold),
             "block" | "half" | "half-block" => Some(Self::Block),
@@ -93,6 +102,7 @@ impl BigFontStyle {
             Self::System => "system",
             Self::Mini => "mini",
             Self::Thin => "thin",
+            Self::Retro => "retro",
             Self::Led => "led",
             Self::LedBold => "led-bold",
             Self::Block => "block",
@@ -124,7 +134,7 @@ impl BigFontStyle {
     pub const fn row_height(self) -> usize {
         match self {
             Self::System | Self::Unicode(_) => 1,
-            Self::Mini | Self::Thin => 3,
+            Self::Mini | Self::Thin | Self::Retro => 3,
             Self::Tall => 7,
             Self::Led | Self::LedBold | Self::Block | Self::Compact => 4,
         }
@@ -208,6 +218,13 @@ pub fn render_big_text_with_options(
         }
         BigFontStyle::Mini => render_3row_from_fn(text, mini_glyph, hide_colons),
         BigFontStyle::Thin => render_3row_from_fn(text, thin_glyph, hide_colons),
+        BigFontStyle::Retro => {
+            if unicode_fonts_enabled() {
+                render_3row_from_fn(text, retro_glyph, hide_colons)
+            } else {
+                render_3row_from_fn(text, thin_glyph, hide_colons)
+            }
+        }
         BigFontStyle::Led => render_4row_from_fn(text, led_glyph, hide_colons),
         BigFontStyle::LedBold => render_4row_from_fn(text, led_bold_glyph, hide_colons),
         BigFontStyle::Block => render_half_from_fn(text, block_bitmap, hide_colons),
@@ -459,6 +476,54 @@ fn thin_glyph(ch: char) -> &'static [&'static str; 3] {
         '"' => &["╷ ╷", "   ", "   "],
         ' ' => &["  ", "  ", "  "],
         _ => &["   ", "   ", "   "],
+    }
+}
+
+/// 3-row Unicode 16.0 Legacy Computing Large Type Pieces (`U+1CE1A..U+1CE50`),
+/// styled after 1970s HP terminal large-character displays. Falls back to
+/// `thin_glyph` for punctuation outside the Large Type set.
+fn retro_glyph(ch: char) -> &'static [&'static str; 3] {
+    match ch.to_ascii_uppercase() {
+        'A' => &["𜸚𜸟𜸤", "𜸨𜸟𜸶", "𜸩 𜸩"],
+        'B' => &["𜸛𜸟𜸤", "𜸨𜸟𜸷", "𜸽𜸟𜹃"],
+        'C' => &["𜸚𜸟𜸣", "𜸩  ", "𜸾𜸟𜸭"],
+        'D' => &["𜸛𜸟𜸤", "𜸩 𜸩", "𜸽𜸟𜹃"],
+        'E' => &["𜸛𜸟𜸜", "𜸨𜸟 ", "𜸽𜸟𜸼"],
+        'F' => &["𜸛𜸟𜸜", "𜸨𜸟 ", "𜸩  "],
+        'G' => &["𜸚𜸟𜸣", "𜸩 𜸧", "𜸾𜸟𜹃"],
+        'H' => &["𜸩 𜸩", "𜸨𜸟𜸶", "𜸩 𜸩"],
+        'I' => &["𜸜𜸠𜸜", " 𜸩 ", "𜸼𜹀𜸼"],
+        'J' => &["  𜸩", "  𜸩", "𜸾𜸟𜹃"],
+        'K' => &["𜸩 𜸫", "𜸩𜸯 ", "𜸩 𜸬"],
+        'L' => &["𜸩  ", "𜸩  ", "𜸽𜸟𜸼"],
+        'M' => &["𜸛𜸡𜸧", "𜸩𜸰𜸩", "𜸩 𜸩"],
+        'N' => &["𜸛𜸻𜸩", "𜸩𜸬𜸩", "𜸩 𜸩"],
+        'O' => &["𜸚𜸟𜸤", "𜸩 𜸩", "𜸾𜸟𜹃"],
+        'P' => &["𜸛𜸟𜸤", "𜸨𜸟𜹃", "𜸩  "],
+        'Q' => &["𜸚𜸟𜸤", "𜸩 𜸩", "𜸾𜸟𜹅"],
+        'R' => &["𜸛𜸟𜸤", "𜸨𜸟𜸷", "𜸩 𜸬"],
+        'S' => &["𜸚𜸟𜸣", "𜸮𜸟𜸤", "𜸭𜸟𜹃"],
+        'T' => &["𜸜𜸠𜸜", " 𜸩 ", " 𜸩 "],
+        'U' => &["𜸩 𜸩", "𜸩 𜸩", "𜸾𜸟𜹃"],
+        'V' => &["𜸩 𜸩", "𜸻 𜸫", " 𜹁 "],
+        'W' => &["𜸩 𜸩", "𜸩𜸱𜸩", "𜸽𜸟𜹄"],
+        'X' => &["𜸻 𜸫", " 𜸲 ", "𜸢 𜸬"],
+        'Y' => &["𜸻 𜸫", " 𜸳 ", " 𜸩 "],
+        'Z' => &["𜸜𜸟𜸧", " 𜸴 ", "𜸽𜸟𜸼"],
+        '0' => &["𜸚𜸟𜸤", "𜸩 𜸩", "𜸾𜸟𜹃"],
+        '1' => &["𜸣𜸧 ", " 𜸩 ", "𜸼𜹀𜸼"],
+        '2' => &["𜸚𜸟𜸤", "𜸚𜸟𜹃", "𜸽𜸟𜸼"],
+        '3' => &["𜸜𜸟𜸤", " 𜸟𜸷", "𜸼𜸟𜹃"],
+        '4' => &["𜸩 𜸩", "𜸽𜸟𜸶", "  𜸩"],
+        '5' => &["𜸛𜸟𜸜", "𜸽𜸟𜸤", "𜸼𜸟𜹃"],
+        '6' => &["𜸚𜸟𜸣", "𜸨𜸟𜸤", "𜸾𜸟𜹃"],
+        '7' => &["𜸜𜸟𜸧", "  𜸫", " 𜸩 "],
+        '8' => &["𜸚𜸟𜸤", "𜸮𜸟𜸷", "𜸾𜸟𜹃"],
+        '9' => &["𜸚𜸟𜸤", "𜸾𜸟𜸶", "𜸭𜸟𜹃"],
+        ':' => &["  ", "▄ ", "▀ "],
+        '-' => &["   ", "𜸟𜸟𜸟", "   "],
+        ' ' => &["  ", "  ", "  "],
+        other => thin_glyph(other),
     }
 }
 
@@ -946,11 +1011,40 @@ mod tests {
         }
 
         // Inside the default 74x23 ClockModal (68 inner cols, 7 digit rows),
-        // all 8 styles must render natively with 8 distinct outputs for "12:34:56 PM".
+        // all 9 built-in styles must render natively with 9 distinct outputs for "12:34:56 PM".
+        let _lock = crate::unicode_font::UNICODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        struct ResetGuard;
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                crate::unicode_font::set_unicode_fonts_override(None);
+            }
+        }
+        let _guard = ResetGuard;
+        crate::unicode_font::set_unicode_fonts_override(Some(true));
+
+        // Verify Retro Large Type Pieces have uniform widths across all 3 rows for A-Z and 0-9.
+        for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:- ".chars() {
+            let rows = render_big_text(&ch.to_string(), BigFontStyle::Retro);
+            assert_eq!(rows.len(), 3);
+            let w0 = rows[0].chars().count();
+            for (r, line) in rows.iter().enumerate() {
+                assert_eq!(
+                    line.chars().count(),
+                    w0,
+                    "Retro char {:?} row {} width mismatch",
+                    ch,
+                    r
+                );
+            }
+        }
+
         let styles = [
             BigFontStyle::System,
             BigFontStyle::Mini,
             BigFontStyle::Thin,
+            BigFontStyle::Retro,
             BigFontStyle::Led,
             BigFontStyle::LedBold,
             BigFontStyle::Block,
@@ -991,8 +1085,8 @@ mod tests {
         let _guard = ResetGuard;
         crate::unicode_font::set_unicode_fonts_override(Some(true));
 
-        // CLOCK_CYCLE has 17 styles and next()/prev() form a clean closed ring.
-        assert_eq!(BigFontStyle::CLOCK_CYCLE.len(), 17);
+        // CLOCK_CYCLE has 20 styles and next()/prev() form a clean closed ring.
+        assert_eq!(BigFontStyle::CLOCK_CYCLE.len(), 20);
         let mut cur = BigFontStyle::CLOCK_CYCLE[0];
         for &expected in BigFontStyle::CLOCK_CYCLE {
             assert_eq!(cur, expected);
@@ -1003,6 +1097,15 @@ mod tests {
         assert_eq!(cur, BigFontStyle::CLOCK_CYCLE[0]);
 
         // Aliases & non-cycle Unicode fonts still parse (for banners/widgets).
+        assert_eq!(BigFontStyle::parse("large-type"), Some(BigFontStyle::Retro));
+        assert_eq!(
+            BigFontStyle::parse("hollow"),
+            Some(BigFontStyle::Unicode(UnicodeFont::Outlined))
+        );
+        assert_eq!(
+            BigFontStyle::parse("lcd"),
+            Some(BigFontStyle::Unicode(UnicodeFont::Segmented))
+        );
         assert_eq!(
             BigFontStyle::parse("bubble-dark"),
             Some(BigFontStyle::Unicode(UnicodeFont::CircledDark))
@@ -1012,8 +1115,8 @@ mod tests {
             Some(BigFontStyle::Unicode(UnicodeFont::Fraktur))
         );
 
-        // Jitter-free colon blink preserves exact display width across all 9 Unicode clock fonts.
-        for &style in &BigFontStyle::CLOCK_CYCLE[8..] {
+        // Jitter-free colon blink preserves exact display width across all 11 Unicode clock fonts.
+        for &style in &BigFontStyle::CLOCK_CYCLE[9..] {
             let on = render_big_text_with_options("12:34:56 PM", style, false);
             let off = render_big_text_with_options("12:34:56 PM", style, true);
             assert_eq!(on.len(), 1);
@@ -1032,6 +1135,10 @@ mod tests {
         assert_eq!(
             render_big_text("12:34", BigFontStyle::Unicode(UnicodeFont::DoubleStruck)),
             vec!["12:34".to_string()]
+        );
+        assert_eq!(
+            render_big_text("12:34", BigFontStyle::Retro),
+            render_big_text("12:34", BigFontStyle::Thin)
         );
     }
 }

@@ -3253,7 +3253,7 @@ fn test_color_picker_derive_from_background_image_swatches() {
     let cb_row0: String = (inner0.x..inner0.x + inner0.width)
         .map(|x| buf0[(x, cb_y)].symbol())
         .collect();
-    assert!(!cb_row0.contains("Derive From Background Image"));
+    assert!(!cb_row0.contains("Derive From Background"));
     assert_eq!(no_bg.handle_key(KeyCode::F(3)), None);
     assert!(!no_bg.derive_from_bg);
 
@@ -3270,9 +3270,9 @@ fn test_color_picker_derive_from_background_image_swatches() {
         .map(|x| buf1[(x, cb_y)].symbol())
         .collect();
     assert!(
-        cb_row1.contains("[ ] Apply to Base (1:Menu)")
-            && cb_row1.contains("[ ] Derive From Background Image"),
-        "Both checkboxes must fit cleanly on the checkbox row (got: {:?})",
+        cb_row1.contains("[ ] Apply to Base (1:Menu) [F2]")
+            && cb_row1.contains("[ ] Derive From Background [F3]"),
+        "Both checkboxes must fit cleanly without clipping on the checkbox row (got: {:?})",
         cb_row1
     );
 
@@ -3313,7 +3313,7 @@ fn test_color_picker_derive_from_background_image_swatches() {
         .map(|x| buf_hex[(x, cb_y)].symbol())
         .collect();
     assert!(
-        !cb_row_hex.contains("Derive From Background Image"),
+        !cb_row_hex.contains("Derive From Background"),
         "Derive checkbox must be hidden on Hex tab (got: {:?})",
         cb_row_hex
     );
@@ -3327,7 +3327,7 @@ fn test_color_picker_derive_from_background_image_swatches() {
         .map(|x| buf_theme[(x, cb_y)].symbol())
         .collect();
     assert!(
-        !cb_row_theme.contains("Derive From Background Image"),
+        !cb_row_theme.contains("Derive From Background"),
         "Derive checkbox must be hidden on Theme tab (got: {:?})",
         cb_row_theme
     );
@@ -3343,6 +3343,21 @@ fn test_color_picker_derive_from_background_image_swatches() {
     };
     assert_eq!(picker.handle_mouse(click_derive_cb, area), None);
     assert!(!picker.derive_from_bg);
+
+    // 3. RGB-only background palette still exposes the checkbox row on Palette256/TrueColorHsv
+    let rgb_only = ColorPickerModal::new("Pick RGB", Color::Rgb(10, 20, 30))
+        .with_background_palette(vec![], vec![(10, 20, 30), (200, 100, 50)]);
+    let mut buf_rgb = Buffer::empty(area);
+    let (inner_rgb, _) = rgb_only.render(area, &styles, &mut buf_rgb);
+    let cb_y_rgb = inner_rgb.y + inner_rgb.height - 2;
+    let cb_row_rgb: String = (inner_rgb.x..inner_rgb.x + inner_rgb.width)
+        .map(|x| buf_rgb[(x, cb_y_rgb)].symbol())
+        .collect();
+    assert!(
+        cb_row_rgb.contains("[ ] Derive From Background  [F3]"),
+        "RGB-only background palette must show Derive checkbox (got: {:?})",
+        cb_row_rgb
+    );
 }
 
 #[test]

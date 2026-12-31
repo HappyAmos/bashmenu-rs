@@ -5189,3 +5189,109 @@ fn test_themeedit_background_type_and_gradient_controls() {
     assert!(both_kinds.contains(&TokenKind::GradientStart));
     assert!(both_kinds.contains(&TokenKind::GradientStyle));
 }
+
+#[test]
+fn test_gradient_background_swatches_theme_tab_and_f5_derive() {
+    use bashmenu_core::{GradientConfig, WallpaperConfig};
+    use ratatui::style::Color;
+
+    // Theme with a stale image path AND active background_type = "gradient"
+    let mut state = ThemeEditorState::new(
+        std::path::PathBuf::from("/tmp/nonexistent-themes.yml"),
+        None,
+    );
+    state.set_wallpaper_config(Some(WallpaperConfig {
+        background_type: Some("gradient".to_string()),
+        image: Some("/nonexistent/stale-wallpaper.png".to_string()),
+        gradient: Some(GradientConfig {
+            start: "#1122aa".to_string(),
+            end: "#dd6622".to_string(),
+            direction: "diagonal".to_string(),
+            style: "dither".to_string(),
+        }),
+        ..Default::default()
+    }));
+
+    // 1. Background swatches extract from gradient (ignoring stale image path)
+    //    and include both endpoint RGBs.
+    let (swatches_256, swatches_rgb) =
+        bashmenu_tui::extract_theme_background_swatches(&state.current_theme)
+            .expect("gradient theme must produce background swatches");
+    assert!(!swatches_256.is_empty());
+    assert!(swatches_rgb.contains(&(0x11, 0x22, 0xaa)));
+    assert!(swatches_rgb.contains(&(0xdd, 0x66, 0x22)));
+
+    // 2. Both collect_theme_colors implementations include static gradient start/end in 4: Theme
+    let te_colors = themeedit_cli::collect_theme_colors(&state.current_theme);
+    assert!(
+        te_colors.contains(&Color::Rgb(0x11, 0x22, 0xaa)),
+        "themeedit collect_theme_colors must include gradient.start"
+    );
+    assert!(
+        te_colors.contains(&Color::Rgb(0xdd, 0x66, 0x22)),
+        "themeedit collect_theme_colors must include gradient.end"
+    );
+    let tui_colors = bashmenu_tui::collect_theme_colors(&state.current_theme);
+    assert!(tui_colors.contains(&Color::Rgb(0x11, 0x22, 0xaa)));
+    assert!(tui_colors.contains(&Color::Rgb(0xdd, 0x66, 0x22)));
+
+    // 3. F5 derive_colors_from_wallpaper derives from active gradient even with stale wp.image
+    let source = state
+        .derive_colors_from_wallpaper()
+        .expect("F5 derive must succeed on gradient background");
+    assert_eq!(source, "Gradient background");
+    assert!(state.current_theme.colors_256.is_some());
+    assert!(state.current_theme.colors_16.is_some());
+    assert!(state.current_theme.colors_8.is_some());
+
+    // 4. Inferred gradient (background_type omitted, image empty, gradient set)
+    state.set_wallpaper_config(Some(WallpaperConfig {
+        background_type: None,
+        image: None,
+        gradient: Some(GradientConfig {
+            start: "#224466".to_string(),
+            end: "#88aacc".to_string(),
+            direction: "vertical".to_string(),
+            style: "smooth".to_string(),
+        }),
+        ..Default::default()
+    }));
+    assert!(bashmenu_tui::extract_theme_background_swatches(&state.current_theme).is_some());
+    assert!(themeedit_cli::collect_theme_colors(&state.current_theme)
+        .contains(&Color::Rgb(0x22, 0x44, 0x66)));
+    assert_eq!(
+        state.derive_colors_from_wallpaper().as_deref(),
+        Ok("Gradient background")
+    );
+
+    // 5. Disabled background (enabled: false) & Solid with stale fallback_image: "gradient"
+    //    must NOT leak gradient swatches or endpoints into 4: Theme.
+    state.set_wallpaper_config(Some(WallpaperConfig {
+        enabled: false,
+        background_type: Some("gradient".to_string()),
+        gradient: Some(GradientConfig {
+            start: "#aa11aa".to_string(),
+            end: "#11aaaa".to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }));
+    assert!(bashmenu_tui::extract_theme_background_swatches(&state.current_theme).is_none());
+    assert!(!themeedit_cli::collect_theme_colors(&state.current_theme)
+        .contains(&Color::Rgb(0xaa, 0x11, 0xaa)));
+
+    state.set_wallpaper_config(Some(WallpaperConfig {
+        enabled: true,
+        background_type: Some("solid".to_string()),
+        fallback_image: Some("gradient".to_string()),
+        gradient: Some(GradientConfig {
+            start: "#aa11aa".to_string(),
+            end: "#11aaaa".to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }));
+    assert!(bashmenu_tui::extract_theme_background_swatches(&state.current_theme).is_none());
+    assert!(!themeedit_cli::collect_theme_colors(&state.current_theme)
+        .contains(&Color::Rgb(0xaa, 0x11, 0xaa)));
+}

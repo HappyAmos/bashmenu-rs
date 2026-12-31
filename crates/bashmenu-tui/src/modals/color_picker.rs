@@ -140,7 +140,7 @@ pub struct ColorPickerModal {
     pub bg_palette_256: Vec<u8>,
     /// Derived 24-bit TrueColor RGB swatches extracted from the theme's background image
     pub bg_palette_rgb: Vec<(u8, u8, u8)>,
-    /// Whether the user checked `[x] Derive From Background Image`
+    /// Whether the user checked `[x] Derive From Background`
     pub derive_from_bg: bool,
     /// Active selection index inside `bg_palette_256`
     pub bg_selected_256_idx: usize,
@@ -213,7 +213,7 @@ impl ColorPickerModal {
     }
 
     /// Attaches background-image derived swatches to enable the
-    /// `[ ] Derive From Background Image` checkbox on the 256 and TrueColor tabs.
+    /// `[ ] Derive From Background` checkbox on the 256 and TrueColor tabs.
     pub fn with_background_palette(
         mut self,
         palette_256: Vec<u8>,
@@ -318,7 +318,7 @@ impl ColorPickerModal {
         !self.bg_palette_256.is_empty() || !self.bg_palette_rgb.is_empty()
     }
 
-    /// Returns true if `[ ] Derive From Background Image` should be displayed on the active tab.
+    /// Returns true if `[ ] Derive From Background` should be displayed on the active tab.
     fn shows_derive_checkbox(&self) -> bool {
         self.has_background_palette()
             && matches!(
@@ -327,7 +327,7 @@ impl ColorPickerModal {
             )
     }
 
-    /// Toggles `[ ] Derive From Background Image` and aligns selection to the closest image swatch.
+    /// Toggles `[ ] Derive From Background` and aligns selection to the closest background swatch.
     fn toggle_derive_from_bg(&mut self) {
         self.derive_from_bg = !self.derive_from_bg;
         if self.derive_from_bg {
@@ -903,7 +903,7 @@ impl ColorPickerModal {
         let layout = crate::active_modal_layout(crate::ModalLayoutKind::ColorPicker);
         let flags = crate::ModalEvalFlags::default().with_flag(
             "has_checkboxes",
-            self.show_apply_to_base || !self.bg_palette_256.is_empty(),
+            self.show_apply_to_base || self.shows_derive_checkbox(),
         );
         let geom = super::frame::solve_modal_in_area(area, 72, 23, &layout, &flags);
         if super::frame::is_window_close_button_clicked(geom.window_rect, mouse.row, mouse.column) {
@@ -961,7 +961,7 @@ impl ColorPickerModal {
                             self.apply_to_base = !self.apply_to_base;
                             return None;
                         }
-                        if col >= cb_rect.x + 32 {
+                        if col >= cb_rect.x + 32 && col < cb_rect.x + 63 {
                             self.toggle_derive_from_bg();
                             return None;
                         }
@@ -974,7 +974,7 @@ impl ColorPickerModal {
                         }
                     } else if shows_derive {
                         let cb_x = cb_rect.x + 1;
-                        let cb_end = (cb_x + 38).min(cb_rect.x + cb_rect.width);
+                        let cb_end = (cb_x + 32).min(cb_rect.x + cb_rect.width);
                         if col >= cb_x && col < cb_end {
                             self.toggle_derive_from_bg();
                             return None;
@@ -1186,7 +1186,7 @@ impl ColorPickerModal {
         let layout = crate::active_modal_layout(crate::ModalLayoutKind::ColorPicker);
         let flags = crate::ModalEvalFlags::default().with_flag(
             "has_checkboxes",
-            self.show_apply_to_base || !self.bg_palette_256.is_empty(),
+            self.show_apply_to_base || self.shows_derive_checkbox(),
         );
         let geom = super::frame::render_modal_with_layout(
             area,
@@ -1299,8 +1299,7 @@ impl ColorPickerModal {
                 let right_end = cb_rect.x + cb_rect.width;
                 if self.show_apply_to_base && shows_derive {
                     let base_text = format!("[{}] Apply to Base (1:Menu) [F2]", base_mark);
-                    let derive_text =
-                        format!("[{}] Derive From Background Image [F3]", derive_mark);
+                    let derive_text = format!("[{}] Derive From Background [F3]", derive_mark);
                     buf.set_string(cb_rect.x, cb_row, &base_text, base_style);
                     let dx = cb_rect.x + 32;
                     if dx < right_end {
@@ -1314,7 +1313,7 @@ impl ColorPickerModal {
                     let clipped: String = cb_text.chars().take(max_w).collect();
                     buf.set_string(cb_rect.x + 1, cb_row, &clipped, base_style);
                 } else if shows_derive {
-                    let cb_text = format!("[{}] Derive From Background Image  [F3]", derive_mark);
+                    let cb_text = format!("[{}] Derive From Background  [F3]", derive_mark);
                     let max_w = cb_rect.width.saturating_sub(2) as usize;
                     let clipped: String = cb_text.chars().take(max_w).collect();
                     buf.set_string(cb_rect.x + 1, cb_row, &clipped, derive_style);
@@ -1380,7 +1379,7 @@ impl ColorPickerModal {
         buf.set_string(
             info_x,
             info_y,
-            if use_bg { "Swatch (Image):" } else { "Swatch:" },
+            if use_bg { "Swatch (Bg):" } else { "Swatch:" },
             styles.gutter,
         );
         if self.current_color == Color::Reset {
@@ -1620,7 +1619,7 @@ impl ColorPickerModal {
         let info_y = grid_y + 2;
         let (r, g, b) = color_to_rgb(self.current_color);
 
-        buf.set_string(info_x, info_y, "Swatch (Image):", styles.gutter);
+        buf.set_string(info_x, info_y, "Swatch (Bg):", styles.gutter);
         if self.current_color == Color::Reset {
             buf.set_string(
                 info_x,
@@ -2073,6 +2072,14 @@ pub fn collect_theme_colors(theme: &bashmenu_core::Theme) -> Vec<Color> {
     if let Some(map) = palette_map {
         for v in map.values() {
             collect_colors_from_json(v, &mut seen, &mut colors);
+        }
+    }
+
+    // Include static gradient endpoint colors when the theme uses an active gradient background
+    if let Some(grad) = crate::wallpaper::active_gradient_config(theme) {
+        for spec in [&grad.start, &grad.end] {
+            let val = serde_json::Value::String(spec.clone());
+            collect_colors_from_json(&val, &mut seen, &mut colors);
         }
     }
 

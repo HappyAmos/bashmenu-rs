@@ -417,52 +417,112 @@ fn trigger_derive_colors(
     active_modal: &mut ActiveModal,
     toast_rack: &mut ToastRack,
 ) {
-    let img_opt = state
-        .current_theme
-        .wallpaper_config()
-        .and_then(|wp| wp.image)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let wp_opt = state.current_theme.wallpaper_config();
+    let eff_type = wp_opt
+        .as_ref()
+        .map(bashmenu_core::WallpaperConfig::effective_type)
+        .unwrap_or(bashmenu_core::BackgroundType::Solid);
 
-    if let Some(img_str) = img_opt {
-        if let Some(path) = bashmenu_tui::resolve_wallpaper_path(&img_str) {
-            let fname = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(&img_str)
-                .to_string();
+    match eff_type {
+        bashmenu_core::BackgroundType::Gradient => {
             *active_modal = ActiveModal::ConfirmDerive(ConfirmModal::new(
                 t!("themeedit.derive_colors_title"),
                 t!(
                     "themeedit.derive_colors_confirm",
-                    file => &fname,
+                    file => "Gradient background",
                     theme => &state.current_name
                 ),
             ));
-        } else {
-            toast_rack.add(ToastNotification {
-                title: Some(t!("themeedit.derive_colors_title")),
-                message: t!("themeedit.wallpaper_not_found", path => &img_str),
-                severity: ToastSeverity::Warning,
-                timeout_secs: 3.0,
-            });
         }
-    } else if state.has_main_menu_colors() {
-        *active_modal = ActiveModal::ConfirmDerive(ConfirmModal::new(
-            t!("themeedit.derive_colors_title"),
-            t!(
-                "themeedit.derive_colors_confirm",
-                file => "Main Menu palette",
-                theme => &state.current_name
-            ),
-        ));
-    } else {
-        toast_rack.add(ToastNotification {
-            title: Some(t!("themeedit.derive_colors_title")),
-            message: t!("themeedit.no_wallpaper_configured"),
-            severity: ToastSeverity::Warning,
-            timeout_secs: 3.0,
-        });
+        bashmenu_core::BackgroundType::Solid => {
+            if state.has_main_menu_colors() {
+                *active_modal = ActiveModal::ConfirmDerive(ConfirmModal::new(
+                    t!("themeedit.derive_colors_title"),
+                    t!(
+                        "themeedit.derive_colors_confirm",
+                        file => "Main Menu palette",
+                        theme => &state.current_name
+                    ),
+                ));
+            } else {
+                toast_rack.add(ToastNotification {
+                    title: Some(t!("themeedit.derive_colors_title")),
+                    message: t!("themeedit.no_wallpaper_configured"),
+                    severity: ToastSeverity::Warning,
+                    timeout_secs: 3.0,
+                });
+            }
+        }
+        bashmenu_core::BackgroundType::Image => {
+            let img_opt = wp_opt
+                .as_ref()
+                .and_then(|wp| wp.image.as_deref())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let fallback_is_grad = wp_opt
+                .as_ref()
+                .and_then(|wp| wp.fallback_image.as_deref())
+                .is_some_and(|fb| fb.trim().eq_ignore_ascii_case("gradient"));
+
+            if let Some(img_str) = img_opt {
+                if let Some(path) = bashmenu_tui::resolve_wallpaper_path(&img_str) {
+                    let fname = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&img_str)
+                        .to_string();
+                    *active_modal = ActiveModal::ConfirmDerive(ConfirmModal::new(
+                        t!("themeedit.derive_colors_title"),
+                        t!(
+                            "themeedit.derive_colors_confirm",
+                            file => &fname,
+                            theme => &state.current_name
+                        ),
+                    ));
+                } else if fallback_is_grad {
+                    *active_modal = ActiveModal::ConfirmDerive(ConfirmModal::new(
+                        t!("themeedit.derive_colors_title"),
+                        t!(
+                            "themeedit.derive_colors_confirm",
+                            file => "Gradient background",
+                            theme => &state.current_name
+                        ),
+                    ));
+                } else {
+                    toast_rack.add(ToastNotification {
+                        title: Some(t!("themeedit.derive_colors_title")),
+                        message: t!("themeedit.wallpaper_not_found", path => &img_str),
+                        severity: ToastSeverity::Warning,
+                        timeout_secs: 3.0,
+                    });
+                }
+            } else if fallback_is_grad {
+                *active_modal = ActiveModal::ConfirmDerive(ConfirmModal::new(
+                    t!("themeedit.derive_colors_title"),
+                    t!(
+                        "themeedit.derive_colors_confirm",
+                        file => "Gradient background",
+                        theme => &state.current_name
+                    ),
+                ));
+            } else if state.has_main_menu_colors() {
+                *active_modal = ActiveModal::ConfirmDerive(ConfirmModal::new(
+                    t!("themeedit.derive_colors_title"),
+                    t!(
+                        "themeedit.derive_colors_confirm",
+                        file => "Main Menu palette",
+                        theme => &state.current_name
+                    ),
+                ));
+            } else {
+                toast_rack.add(ToastNotification {
+                    title: Some(t!("themeedit.derive_colors_title")),
+                    message: t!("themeedit.no_wallpaper_configured"),
+                    severity: ToastSeverity::Warning,
+                    timeout_secs: 3.0,
+                });
+            }
+        }
     }
 }
 
@@ -3546,19 +3606,10 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
             let mut picker = ColorPickerModal::new(title, initial_color)
                 .with_apply_to_base_option(show_base_opt)
                 .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
-            if let Some(resolved_wp) = state
-                .current_theme
-                .wallpaper_config()
-                .and_then(|wp| wp.image)
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .and_then(|s| bashmenu_tui::resolve_wallpaper_path(&s))
+            if let Some((swatches_256, swatches_rgb)) =
+                bashmenu_tui::extract_theme_background_swatches(&state.current_theme)
             {
-                if let Ok((swatches_256, swatches_rgb)) =
-                    bashmenu_tui::extract_image_swatches(&resolved_wp)
-                {
-                    picker = picker.with_background_palette(swatches_256, swatches_rgb);
-                }
+                picker = picker.with_background_palette(swatches_256, swatches_rgb);
             }
             *active_modal = ActiveModal::ColorPicker(key, picker);
         }
@@ -3592,14 +3643,24 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
         }
         TokenKind::GradientStart => {
             let initial_color = state.get_gradient_color(true);
-            let picker = ColorPickerModal::new("Pick Gradient Color 1", initial_color)
+            let mut picker = ColorPickerModal::new("Pick Gradient Color 1", initial_color)
                 .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
+            if let Some((swatches_256, swatches_rgb)) =
+                bashmenu_tui::extract_theme_background_swatches(&state.current_theme)
+            {
+                picker = picker.with_background_palette(swatches_256, swatches_rgb);
+            }
             *active_modal = ActiveModal::GradientColorPicker(true, picker);
         }
         TokenKind::GradientEnd => {
             let initial_color = state.get_gradient_color(false);
-            let picker = ColorPickerModal::new("Pick Gradient Color 2", initial_color)
+            let mut picker = ColorPickerModal::new("Pick Gradient Color 2", initial_color)
                 .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
+            if let Some((swatches_256, swatches_rgb)) =
+                bashmenu_tui::extract_theme_background_swatches(&state.current_theme)
+            {
+                picker = picker.with_background_palette(swatches_256, swatches_rgb);
+            }
             *active_modal = ActiveModal::GradientColorPicker(false, picker);
         }
         TokenKind::GradientDirection => {
@@ -3758,19 +3819,10 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
             let mut picker =
                 ColorPickerModal::new(format!("Pick Tint Color ({id})"), initial_color)
                     .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
-            if let Some(resolved_wp) = state
-                .current_theme
-                .wallpaper_config()
-                .and_then(|wp| wp.image)
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .and_then(|s| bashmenu_tui::resolve_wallpaper_path(&s))
+            if let Some((swatches_256, swatches_rgb)) =
+                bashmenu_tui::extract_theme_background_swatches(&state.current_theme)
             {
-                if let Ok((swatches_256, swatches_rgb)) =
-                    bashmenu_tui::extract_image_swatches(&resolved_wp)
-                {
-                    picker = picker.with_background_palette(swatches_256, swatches_rgb);
-                }
+                picker = picker.with_background_palette(swatches_256, swatches_rgb);
             }
             *active_modal = ActiveModal::TintColorPicker(id, picker);
         }
@@ -3832,19 +3884,10 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                     initial_color,
                 )
                 .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
-                if let Some(resolved_wp) = state
-                    .current_theme
-                    .wallpaper_config()
-                    .and_then(|wp| wp.image)
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .and_then(|s| bashmenu_tui::resolve_wallpaper_path(&s))
+                if let Some((swatches_256, swatches_rgb)) =
+                    bashmenu_tui::extract_theme_background_swatches(&state.current_theme)
                 {
-                    if let Ok((swatches_256, swatches_rgb)) =
-                        bashmenu_tui::extract_image_swatches(&resolved_wp)
-                    {
-                        picker = picker.with_background_palette(swatches_256, swatches_rgb);
-                    }
+                    picker = picker.with_background_palette(swatches_256, swatches_rgb);
                 }
                 *active_modal = ActiveModal::WidgetPluginTintColorPicker(plugin_id, attr, picker);
             } else if matches!(

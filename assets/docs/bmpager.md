@@ -70,7 +70,7 @@ bmpager --imh assets/docs/bashmenu.md
 
 `bmpager` renders files as plain text by default. Pass `-i`, `-m`, `--imh`,
 `--markdown`, or `--html` to enable formatted Markdown and HTML rendering,
-including tables, heading anchors (`<a id="...">`), inline images, all **25
+including tables, heading anchors (`<a id="...">`), inline images, all **27
 Unicode font tags** (`[font=<name>]` / `[ufont=<name>]` BBCode and
 `<font face="<name>">` / `font="<name>"` HTML; see
 [macros.md — Unicode Font Styles](macros.md#unicode-fonts)), and **multi-line

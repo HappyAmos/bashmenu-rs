@@ -2473,32 +2473,74 @@ impl ThemeEditorState {
         bashmenu_tui::theme_has_main_menu_colors(&self.current_theme)
     }
 
-    /// Auto-derives theme colors from the configured background wallpaper image, or
-    /// falls back to deriving from the theme's existing Main Menu color palette when
-    /// no wallpaper image is set.
+    /// Auto-derives theme colors from the configured background (procedural
+    /// gradient or wallpaper image, resolved via
+    /// [`bashmenu_core::WallpaperConfig::effective_type()`]), or falls back to
+    /// deriving from the theme's existing Main Menu color palette when no
+    /// background is active.
     pub fn derive_colors_from_wallpaper(&mut self) -> std::result::Result<String, String> {
-        let img_opt = self
-            .current_theme
-            .wallpaper_config()
-            .and_then(|wp| wp.image)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let wp_opt = self.current_theme.wallpaper_config();
+        let eff_type = wp_opt
+            .as_ref()
+            .map(bashmenu_core::WallpaperConfig::effective_type)
+            .unwrap_or(bashmenu_core::BackgroundType::Solid);
 
-        let (mut derived, source_label) = if let Some(img_str) = img_opt {
-            let resolved_path = bashmenu_tui::resolve_wallpaper_path(&img_str)
-                .ok_or_else(|| format!("Wallpaper image file not found: {}", img_str))?;
-            let derived = bashmenu_tui::derive_palette_from_image(&resolved_path)?;
-            let fname = resolved_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(&img_str)
-                .to_string();
-            (derived, fname)
-        } else if self.has_main_menu_colors() {
-            let derived = bashmenu_tui::derive_palette_from_main_menu(&self.current_theme)?;
-            (derived, "Main Menu palette".to_string())
-        } else {
-            return Err("No background wallpaper image configured on this theme".to_string());
+        let (mut derived, source_label) = match eff_type {
+            bashmenu_core::BackgroundType::Gradient => {
+                let grad = wp_opt.and_then(|wp| wp.gradient).unwrap_or_default();
+                let derived = bashmenu_tui::derive_palette_from_gradient(&grad)?;
+                (derived, "Gradient background".to_string())
+            }
+            bashmenu_core::BackgroundType::Solid => {
+                if self.has_main_menu_colors() {
+                    let derived = bashmenu_tui::derive_palette_from_main_menu(&self.current_theme)?;
+                    (derived, "Main Menu palette".to_string())
+                } else {
+                    return Err(
+                        "No background wallpaper image configured on this theme".to_string()
+                    );
+                }
+            }
+            bashmenu_core::BackgroundType::Image => {
+                let img_opt = wp_opt
+                    .as_ref()
+                    .and_then(|wp| wp.image.as_deref())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let fallback_is_grad = wp_opt
+                    .as_ref()
+                    .and_then(|wp| wp.fallback_image.as_deref())
+                    .is_some_and(|fb| fb.trim().eq_ignore_ascii_case("gradient"));
+
+                if let Some(img_str) = img_opt {
+                    if let Some(resolved_path) = bashmenu_tui::resolve_wallpaper_path(&img_str) {
+                        let derived = bashmenu_tui::derive_palette_from_image(&resolved_path)?;
+                        let fname = resolved_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&img_str)
+                            .to_string();
+                        (derived, fname)
+                    } else if fallback_is_grad {
+                        let grad = wp_opt.and_then(|wp| wp.gradient).unwrap_or_default();
+                        let derived = bashmenu_tui::derive_palette_from_gradient(&grad)?;
+                        (derived, "Gradient background".to_string())
+                    } else {
+                        return Err(format!("Wallpaper image file not found: {}", img_str));
+                    }
+                } else if fallback_is_grad {
+                    let grad = wp_opt.and_then(|wp| wp.gradient).unwrap_or_default();
+                    let derived = bashmenu_tui::derive_palette_from_gradient(&grad)?;
+                    (derived, "Gradient background".to_string())
+                } else if self.has_main_menu_colors() {
+                    let derived = bashmenu_tui::derive_palette_from_main_menu(&self.current_theme)?;
+                    (derived, "Main Menu palette".to_string())
+                } else {
+                    return Err(
+                        "No background wallpaper image configured on this theme".to_string()
+                    );
+                }
+            }
         };
 
         // Replace colors_256 wholesale so no stale tokens from the prior theme leak through,
@@ -3760,10 +3802,11 @@ impl ThemeEditorState {
             "seconds" => cycle_bool(true),
             "blink" => cycle_bool(true),
             "font" => {
-                let clock_fonts: Vec<&'static str> = bashmenu_tui::big_font::BigFontStyle::CLOCK_CYCLE
-                    .iter()
-                    .map(|s| s.name())
-                    .collect();
+                let clock_fonts: Vec<&'static str> =
+                    bashmenu_tui::big_font::BigFontStyle::CLOCK_CYCLE
+                        .iter()
+                        .map(|s| s.name())
+                        .collect();
                 cycle_list(&clock_fonts, "led")
             }
             "date" => cycle_bool(false),
@@ -6403,6 +6446,14 @@ pub fn collect_theme_colors(theme: &Theme) -> Vec<Color> {
                     colors.push(norm);
                 }
             }
+        }
+    }
+
+    // 3. Static gradient endpoint colors when the theme uses an active gradient background
+    if let Some(grad) = bashmenu_tui::active_gradient_config(theme) {
+        for spec in [&grad.start, &grad.end] {
+            let val = serde_json::Value::String(spec.clone());
+            collect_colors_from_json(&val, &mut seen, &mut colors);
         }
     }
 

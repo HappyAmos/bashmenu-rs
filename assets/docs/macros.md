@@ -304,19 +304,31 @@ prompts, and static HTML layout cells using nested BBCode-style tags.
 | `[reverse]...[/reverse]` / `[reversed]` / `[invert]` | Swaps foreground and background colors. |
 | `[color=<c>]...[/color]` / `[fg=<c>]...[/fg]` / `[<c>]...[/<c>]` | Sets foreground color `<c>`. |
 | `[bg=<c>]...[/bg]` / `[on <c>]...[/on]` | Sets background color `<c>`. |
-| `[font=<name>]...[/font]` / `[ufont=<name>]...[/ufont]` | Applies a single-codepoint Unicode font style (25 styles; see below). |
+| `[font=<name>]...[/font]` / `[ufont=<name>]...[/ufont]` | Applies a single-codepoint Unicode font style (27 styles; see below). |
 | `[spinner]` / `[spinner=<style>]` / `[spinner style="<style>"]` / `[spinner=<style>]Label[/spinner]` | Renders an animated monochrome spinner frame (default `braille`; see note below). |
 | `[/]` | Resets all active styles, colors, and Unicode font. |
 
 <a id="unicode-fonts"></a>
 ### Unicode Font Styles (`[font=<name>]` / `<font face="<name>">`)
 
-BashMenu supports **25 single-codepoint Unicode font styles** (no combining
+BashMenu supports **27 single-codepoint Unicode font styles** (no combining
 marks) in BBCode (`[font=<name>]...[/font]` or `[ufont=<name>]...[/ufont]`,
 closing with `[/font]`, `[/ufont]`, or `[/]`) and in HTML layouts/plugins via
 `<font face="<name>">...</font>` (also accepts `name=` or `font=`) or
 `font="<name>"` / `unicode-font="<name>"` attributes. Names are
 case-insensitive and normalize `_` to `-`:
+
+**Legacy Computing font coverage:** BashMenu bundles the SIL OFL 1.1 fonts
+**`BabelStonePseudographica`** and **`FairfaxHD`** under `defaults/fonts/` to
+cover Unicode 13.0–17.0 `Symbols for Legacy Computing` (`U+1FB00–U+1FBFF`) and
+`Symbols for Legacy Computing Supplement` (`U+1CC00–U+1CEBF`), including:
+
+- **Outlined / Hollow Latin (`outlined`):** `A–Z` / `a–z` (`U+1CCD6–U+1CCEF`)
+  and `0–9` (`U+1CCF0–U+1CCF9`).
+- **7-Segment / LCD Digits (`segmented`):** `0–9` (`U+1FBF0–U+1FBF9`).
+- **Large Type Pieces (`retro` 3-row big font):** `U+1CE1A–U+1CE50` (used by
+  `{clock}`, `<object type="clock" />`, and `<object type="banner" />`; see
+  [widgets.md](widgets.md#big-font-engine)).
 
 | Group | Canonical Name | Aliases |
 | :--- | :--- | :--- |
@@ -345,6 +357,8 @@ case-insensitive and normalize `_` to `-`:
 | | `flip` | `upside-down`, `upsidedown`, `inverted` |
 | | `braille` | — |
 | | `runic` | `runes`, `futhark`, `elder-futhark` |
+| Legacy Computing (2) | `outlined` | `hollow`, `retro-outline`, `retro-outlined` |
+| | `segmented` | `lcd`, `seven-seg`, `sevenseg`, `7seg` *(note: in `<object type="clock\|banner" font="7seg">`, `7seg` maps to 4-row `led`)* |
 
 - **Width & direction:** `wide` characters measure as double terminal columns
   and `flip` reverses character and nested span order; `visible_text_len()` and
@@ -368,8 +382,9 @@ case-insensitive and normalize `_` to `-`:
   `/usr/share/fonts/truetype/bashmenu` -> `/usr/share/bashmenu/defaults/fonts`
   with `fc-cache -f` in `postinst`/`postrm`). GUI terminals automatically gain
   bundled `JuliaMono`, `JetBrainsMonoNerdFontMono`, `BabelStonePseudographica`,
-  and `FairfaxHD` fallbacks (covering all 25 Unicode font styles plus Unicode
-  13.0–17.0 Legacy Computing blocks `U+1FB00–U+1FBFF` and `U+1CC00–U+1CEBF`)
+  and `FairfaxHD` fallbacks (covering all 27 Unicode font styles plus Unicode
+  13.0–17.0 Legacy Computing blocks `U+1FB00–U+1FBFF` and `U+1CC00–U+1CEBF`,
+  including Large Type Pieces `U+1CE1A–U+1CE50`)
   without manual font edits; `/dev/fb0` uses `bm-kitty --font` > explicit
   `settings.framebuffer_font` > `BASHMENU_FB_FONT` > auto-discovered Nerd Font
   with up to 4 Unicode/Math/Legacy fallbacks (`JuliaMono-Regular`,

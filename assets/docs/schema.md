@@ -335,7 +335,7 @@ defaults:
 | `format` | string | `"24h"` | Time format (`"12h"` or `"24h"`). |
 | `seconds` | bool | `true` | Show `:SS` seconds. |
 | `blink` | bool | `true` | Blink `:` separators on odd seconds. |
-| `font` | string | `"led"` | Any of the 8 big fonts (`system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`) or 25 single-row Unicode font names/aliases (plain text on bare TTY without TTF). |
+| `font` | string | `"led"` | Any of the 9 big fonts (`system`, `mini`, `thin`, `retro`, `led`, `led-bold`, `block`, `compact`, `tall`) or 27 single-row Unicode font names/aliases (`retro` degrades to `thin` and Unicode styles to plain text on bare TTY without TTF; `7seg` maps to 4-row `led`). |
 | `date` | bool | `false` | Show date line below clock digits. |
 | `align` | string | `"left"` | Horizontal alignment (`left`, `center`, `right`, `start`, `end`). |
 | `color-token` | string | `"accent"` | Layout/theme color token name (`accent`, `title`, `text`, etc.). |

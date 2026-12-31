@@ -624,7 +624,7 @@ fn validate_theme_file(path: &Path) -> bool {
                 if let Some(font) = &wc.font {
                     if bashmenu_tui::big_font::BigFontStyle::parse(font).is_none() {
                         errors.push(format!(
-                            "'{}.widget-clocks.{}.font': Unknown font '{}' (expected system, mini, thin, led, led-bold, block, compact, tall, or a valid Unicode font name)",
+                            "'{}.widget-clocks.{}.font': Unknown font '{}' (expected system, mini, thin, retro, led, led-bold, block, compact, tall, or a valid Unicode font name)",
                             name, clock_id, font
                         ));
                     }

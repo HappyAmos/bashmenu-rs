@@ -1699,8 +1699,8 @@ mod tests {
             ("FairfaxHD", "../../defaults/fonts/FairfaxHD/FairfaxHD.ttf"),
         ] {
             let p = manifest_dir.join(rel);
-            let mut f = FbTtfFont::from_file(&p)
-                .unwrap_or_else(|| panic!("bundled {} should load", label));
+            let mut f =
+                FbTtfFont::from_file(&p).unwrap_or_else(|| panic!("bundled {} should load", label));
             for cp in ['\u{1FBF0}', '\u{1CC00}'] {
                 assert!(
                     f.has_glyph(cp),

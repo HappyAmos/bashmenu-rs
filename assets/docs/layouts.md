@@ -107,7 +107,7 @@ primary signature slot (listed first below):
 | `modal.html` | Universal modal | `modal-body` (optional: `modal-header`, `modal-buttons`, `modal-footer`) |
 | `modal-background.html` | Wallpaper config | `bg-image`, `bg-opacity`, `bg-scaling`, `bg-mode`, `bg-clustering`, `bg-quantization` (optional: `bg-fallback-mode`, `bg-fallback-image`, `modal-buttons`) |
 | `modal-calculator.html` | Calculator modal | `calc-mode`, `calc-tape`, `calc-display`, `calc-keypad` (optional: `modal-footer`) |
-| `modal-clock.html` | Clock / timer modal | `clock-mode`, `clock-display`, `clock-controls`, `clock-list` (optional: `modal-footer`; default `74×23`, `display` height `8` for all 8 fonts including `tall` and `12:34:56 PM`) |
+| `modal-clock.html` | Clock / timer modal | `clock-mode`, `clock-display`, `clock-controls`, `clock-list` (optional: `modal-footer`; default `74×23`, `display` height `8` for all 9 built-in fonts including `retro` and `tall` and `12:34:56 PM`) |
 | `modal-colorpicker.html` | Color picker | `color-tabs`, `color-surface`, `color-swatch`, `color-footer` (optional: `color-checkboxes`) |
 | `modal-datepicker.html` | Date picker modal | `datepicker-preview`, `datepicker-calendar` (optional: `modal-footer`) |
 | `modal-datetimepicker.html` | Date & time picker | `datetimepicker-preview`, `datetimepicker-calendar`, `datetimepicker-time` (optional: `modal-footer`) |
@@ -156,7 +156,7 @@ primary signature slot (listed first below):
   and `<font face="<name>">...</font>` (also accepts `name=` or `font=`).
   Direct static text `<td>`, `<th>`, `<col>`, and block elements (`<h1>`–`<h6>`,
   `<p>`, `<div>`) also accept `font="<name>"` or `unicode-font="<name>"`
-  using the 25 single-codepoint Unicode styles listed in
+  using the 27 single-codepoint Unicode styles listed in
   [macros.md](macros.md#unicode-fonts) (automatically falling back to plain
   ASCII on bare Linux TTYs without `/dev/fb0` TTF active). Visible width strips
   formatting tags before calculating `align` placement and `width="auto"`
@@ -643,10 +643,10 @@ any left/right border walls):
 - 1 wrapped line resolves to **1** row, 3 wrapped lines resolve to **3** rows,
   and 5 wrapped lines resolve to **5** rows.
 - `<object type="clock" />` and `<object type="banner" />` widgets resolve to
-  their font row height (`1` row for `system`, `3` rows for `mini`/`thin`, `4`
-  rows for `led`/`led-bold`/`block`/`compact`, `7` rows for `tall`, plus `+1`
-  row for `clock` `date="true"`, or `+2` when combined with
-  `label-pos="top|bottom"`).
+  their font row height (`1` row for `system` and Unicode styles, `3` rows for
+  `mini`/`thin`/`retro`, `4` rows for `led`/`led-bold`/`block`/`compact`, `7`
+  rows for `tall`, plus `+1` row for `clock` `date="true"`, or `+2` when
+  combined with `label-pos="top|bottom"`).
 - `#menu` with `height="auto"` resolves into remaining vertical space up to its
   visible item count (clamped by `max-height` if set, with a `min-height` or
   up to `3`-row floor on tiny terminals) and scrolls when more items exist than

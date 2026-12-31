@@ -314,16 +314,17 @@ layout. Press `Tab` / `Shift+Tab` (or click a tab) to switch modes:
   adjust with `Up`/`Down`/`+`/`-` (±1m) and `Left`/`Right` (±10s). Press
   `Space` or `Enter` to start or pause, and `r` or `Delete` to reset.
 - **Global controls & background persistence:** Press `b` (forward) or `B`
-  (backward) to cycle through 17 clock font styles: the 8 built-in fonts
-  (`system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`)
-  plus 9 digit-capable Unicode styles (`double`, `wide`, `serif-bold`, `sup`,
-  `sub`, `circled`, `circled-dark`, `flip`, `braille`). All 25 Unicode font
-  styles are also accepted in HTML layouts and `bashmenu.themes`, degrading
-  cleanly to plain text on bare Linux TTYs without `/dev/fb0` TTF. Press
-  `Ctrl+C` or `c` to copy the active readout to the clipboard, and `Esc` or `q`
-  (or `[X]`) to close the modal. Active stopwatches and timers keep running in
-  the background and display a live status gutter badge (`SW MM:SS` or
-  `TMR MM:SS`).
+  (backward) to cycle through 20 clock font styles: the 9 built-in fonts
+  (`system`, `mini`, `thin`, `retro`, `led`, `led-bold`, `block`, `compact`,
+  `tall`) plus 11 digit-capable Unicode styles (`double`, `wide`, `serif-bold`,
+  `sup`, `sub`, `circled`, `bubble-dark` / alias `circled-dark`, `flip`,
+  `braille`, `outlined`, `segmented`). On bare Linux TTYs without `/dev/fb0`
+  TTF, `retro` degrades to `thin` and Unicode styles degrade to plain text.
+  All 27 Unicode font styles are accepted in HTML layouts and
+  `bashmenu.themes`. Press `Ctrl+C` or `c` to copy the active readout to the
+  clipboard, and `Esc` or `q` (or `[X]`) to close the modal. Active
+  stopwatches and timers keep running in the background and display a live
+  status gutter badge (`SW MM:SS` or `TMR MM:SS`).
 - **Timer completion alerts:** When a countdown hits zero, BashMenu shows a
   toast notification, alternates the status gutter badge between `TMR DONE!`
   and `TMR 00:00`, and switches the modal button to `[ Dismiss ]` (dismiss with
@@ -349,9 +350,9 @@ layout. Press `Tab` / `Shift+Tab` (or click a tab) to switch modes:
     `bashmenu` reclaims the TTY.
 
 Customize its layout via `defaults/layouts/modal-clock.html` (default `74×23`
-with `display` height `8`, fitting all 8 fonts natively including `tall` and
-12-hour `12:34:56 PM`; `settings.clock_layout`, `theme.clock_layout`, or
-**Clock Layout** in `themeedit`).
+with `display` height `8`, fitting all 9 built-in fonts natively including
+`tall` and 12-hour `12:34:56 PM`; `settings.clock_layout`, `theme.clock_layout`,
+or **Clock Layout** in `themeedit`).
 
 ---
 

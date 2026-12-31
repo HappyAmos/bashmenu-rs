@@ -329,18 +329,10 @@ fn build_color_picker_modal(active_theme: Option<&Theme>) -> ColorPickerModal {
         ColorPickerModal::new(t!("common.dialogs.color_grid_title"), Color::Indexed(7));
     if let Some(theme) = active_theme {
         picker = picker.with_theme_palette(collect_theme_colors(theme));
-        if let Some(resolved_wp) = theme
-            .wallpaper_config()
-            .and_then(|wp| wp.image)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .and_then(|s| bashmenu_tui::resolve_wallpaper_path(&s))
+        if let Some((swatches_256, swatches_rgb)) =
+            bashmenu_tui::extract_theme_background_swatches(theme)
         {
-            if let Ok((swatches_256, swatches_rgb)) =
-                bashmenu_tui::extract_image_swatches(&resolved_wp)
-            {
-                picker = picker.with_background_palette(swatches_256, swatches_rgb);
-            }
+            picker = picker.with_background_palette(swatches_256, swatches_rgb);
         }
     }
     picker
