@@ -207,8 +207,12 @@ script syntax errors are caught before runtime:
 > frontmatter, drop-in `.md` handling, `attachments/<slug>/` backend,
 > `defaults/notebooks/Notes/`, `defaults/scripts/yamlfoldermenuconvert.sh`,
 > recursive `ymlcheck -n`, and recursive `notes-digest.sh` are implemented.
+> **Section 6.4 Profile Sync Phases 1 & 2** (`bmserver`, 3-way sync engine,
+> pairing tokens, init templates, `"{config}/cheat"`, TUI background sync,
+> roaming hot-reload, tombstone soft-deletes, and `{sync}`) are also completed.
 > **Pass 3** (attachments UX/viewer, tags UI/filtering, and optional Joplin
-> bridge) and **Section 6.4** (cloud sync) remain upcoming.
+> bridge), the **TUI pairing wizard**, and additional **`SyncBackend`
+> adapters** remain upcoming.
 
 Notebooks now live as plain folders of Markdown files rather than monolithic
 YAML files (`notes.yml`), making notes easier to browse, back up, edit with any
@@ -287,6 +291,10 @@ separate, optional layer.
   fenced code blocks, supports both `- [ ]`/`- [x]` and `* [ ]`/`* [x]`
   checklists, and sorts by `created` / `modified` frontmatter timestamps
   written automatically by `notebook.rs`.
+- **Cheatsheet directory default *(Completed)*:** `defaults/cheat.yml` and
+  `cheat` now default to `dir: "{config}/cheat"` (expanding `{config}`,
+  `{config_dir}`, `{home}`, and `~`, and auto-creating the directory unless
+  `--no-save` is set) so cheatsheets stay inside the synced config folder.
 
 ### 2. Joplin Compatibility Target & Markdown Ecosystem Parity *(Upcoming — Pass 3)*
 
@@ -320,22 +328,49 @@ separate, optional layer.
   `{notebooks_dir}/notes.yml` references in `~/.config/bashmenu/bashmenu.mnu`
   to `{notebooks_dir}` (saving a `.bak` copy first).
 
-### 4. Decoupled Cloud Sync & Future Clients *(Upcoming)*
+### 4. Profile Sync (`bmserver`), Cloud Adapters & Future Clients
 
 Storage comes first, and transport/sync stays cleanly decoupled from the
-on-disk format. Once the folder-based schema is in place, add optional
-per-notebook, local-first async sync directly against official vendor APIs with
-zero third-party middleman and `$0` sandboxed scopes:
+on-disk format through `bashmenu_core::sync::SyncBackend`:
 
-- **Self-hosted & commercial cloud backends:**
-  - **Nextcloud / OpenCloud** via WebDAV and the Notes REST API.
-  - Bonus commercial storage targets using least-privilege app scopes:
-    **Google Drive** (`drive.file`), **OneDrive** (App Folder), and **Dropbox**
-    (App Folder).
-- **Safe conflict handling:** Reconcile edits across machines using each note's
-  `id`, UTC `modified` timestamp, and `deleted_at` tombstone, saving conflict
-  copies whenever two devices edit the same note offline instead of silently
-  overwriting work.
-- **Shared core for future clients:** Reuse `bashmenu-core` as the foundation
-  for future **macOS** and **Android** clients reading and syncing the exact
-  same folder-and-Markdown layout.
+- **Phase 1 — `bmserver` & 3-Way Sync Engine *(Completed)*:**
+  - Dedicated lightweight HTTP/HTTPS daemon (`bmserver`, default port `2274`)
+    with multi-user/multi-profile isolation, cross-process `flock(LOCK_EX)`
+    locks, streaming uploads/downloads (64 MiB cap), optional `rustls` TLS,
+    and per-IP pairing rate limiting.
+  - One-time 6-digit pairing tokens (`bmserver pair` / `bm --sync-init`),
+    SHA-256 hashed tickets and `bm_live_*` bearer tokens, `devices`, and
+    `revoke` subcommands.
+  - Five init templates in `assets/examples/bmserver/` (`systemd`, OpenRC,
+    `runit`, SysVinit, and `launchd`).
+  - Transport-agnostic 3-way reconciliation engine (`plan_sync` /
+    `execute_sync`) with unique-UUID notebook + attachment rename tracking,
+    optimistic `If-Match`/`If-None-Match` concurrency, non-destructive
+    `.conflict-<ts>` copies (with fresh UUID v4 on notes), executable `+x`
+    bit preservation, and `~/.cache/bashmenu/sync-trash/` backups for remote
+    non-notebook deletes.
+  - Default cheatsheet path updated to `"{config}/cheat"` so cheatsheets
+    sync alongside menus, themes, shortcuts, notebooks, layouts, plugins,
+    scripts, templates, and IMH documents.
+- **Phase 2 — TUI Background Sync & Tombstones *(Completed)*:**
+  - Non-blocking single-flight `BackgroundSyncManager` inside `bashmenu` with
+    startup sync (`sync_on_startup`), periodic sync
+    (`auto_sync_interval_secs`), and 3-second debounced save sync
+    (`sync_on_save`).
+  - Roaming hot-reload (`MenuAction::Reload`) when background sync updates
+    local files, plus status gutter badges (`Syncing…`, `Synced`, sticky
+    `Sync: !N`, and `Offline`).
+  - Soft-delete `deleted_at` tombstones on notebooks when sync is enabled
+    (failing safe to soft-delete if `sync.yml` is malformed).
+  - `{sync}` built-in action macro and shipped `<leader> s` shortcut in
+    `defaults/shortcuts.yml` (disabled by default).
+- **Upcoming Sync & Client Milestones:**
+  - **TUI pairing wizard:** Guided in-app modal flow for pairing, status, and
+    device management without leaving `bashmenu`.
+  - **Additional `SyncBackend` adapters:** Direct vendor-API backends such as
+    **OpenCloud / Nextcloud WebDAV**, **SSH/SFTP**, and least-privilege
+    commercial storage (**Google Drive** `drive.file`, **OneDrive** App
+    Folder, and **Dropbox** App Folder).
+  - **Shared core for future clients:** Reuse `bashmenu-core` as the
+    foundation for future **macOS** and **Android** clients reading and
+    syncing the exact same folder-and-Markdown layout.

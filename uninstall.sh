@@ -49,7 +49,7 @@ echo "              Uninstalling BashMenu-RS                             "
 echo "==================================================================="
 
 echo "==> Removing binaries from $BIN_DIR..."
-for bin in bashmenu bm bm-kitty ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+for bin in bashmenu bm bm-kitty bmserver ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
     target="$BIN_DIR/$bin"
     if [ -f "$target" ] || [ -L "$target" ]; then
         rm -f "$target"

@@ -69,7 +69,7 @@ binaries and symlinks and optionally remove `~/.config/bashmenu` and
 I welcome contributors to help find bugs, do multi-platform testing, write
 translations, provide feedback, etc.
 
-- **Interactive Companion Tool Suite (9 binaries):**
+- **Interactive Companion Tool Suite (10 binaries):**
   - `bashmenu` (`bm`): Main interactive menu system with nested submenus. Also
     acts as the engine for interactive Markdown/HTML.
   - `bm-kitty`: Standalone `/dev/fb0` framebuffer terminal emulator (defaults
@@ -77,6 +77,9 @@ translations, provide feedback, etc.
     isolation, and global `shortcuts.yml` leader-key chords) and transparent
     Unix desktop/SSH PTY shortcut proxy preserving host `TERM`/`TERM_PROGRAM`
     and size while intercepting legacy and CSI-u `Ctrl+Space` chords.
+  - `bmserver`: Lightweight, init-agnostic HTTP/HTTPS profile sync daemon
+    (default port `2274`) with multi-user/multi-profile isolation, 6-digit
+    pairing tokens, and optional `rustls` TLS.
   - `menuedit`: Visual menu tree editor with add/edit/delete/move actions and
     type mutation.
   - `shortcutedit`: Visual keyboard shortcuts and leader chord editor.
@@ -90,7 +93,8 @@ translations, provide feedback, etc.
     single-pass `/dev/fb0` pixel PNGs on Linux consoles and Unicode half-block
     fallback for PNG, JPEG, WebP, animated GIF, SVG/SVGZ, and opt-in
     `--remote-images`), soft word wrap, and editing shortcuts.
-  - `cheat`: CLI Markdown cheatsheet search engine and viewer.
+  - `cheat`: CLI Markdown cheatsheet search engine and viewer (defaults to
+    `"{config}/cheat"`).
   - `ymlcheck`: Stand-alone YAML schema validator and configuration linter.
 
 ---
@@ -692,13 +696,41 @@ Help, and Exit.
 
 You can also export and import your entire active configuration directory
 (configs, themes, menus, shortcuts, layouts, plugins, scripts, templates,
-imh, notebooks, wallpapers, and locales) as a standard `.zip` archive using
-`bashmenu --export backup.zip` and `bashmenu --import backup.zip` (or from
-**Options & Settings**), preserving executable `+x` permissions on scripts and
-allowing you to inspect or edit files inside the `.zip` before importing. Pass
-`-N` / `--no-save` to any of the 7 suite tools (`bashmenu`, `bashedit`,
-`menuedit`, `shortcutedit`, `themeedit`, `bmpager`, `cheat`) to test settings
-in memory while blocking all saves to disk.
+imh, notebooks, cheat sheets, wallpapers, and locales) as a standard `.zip`
+archive using `bashmenu --export backup.zip` and `bashmenu --import backup.zip`
+(or from **Options & Settings**), preserving executable `+x` permissions on
+scripts and allowing you to inspect or edit files inside the `.zip` before
+importing. Pass `-N` / `--no-save` to any of the 7 suite tools (`bashmenu`,
+`bashedit`, `menuedit`, `shortcutedit`, `themeedit`, `bmpager`, `cheat`) to
+test settings in memory while blocking all saves to disk.
+
+### Profile Sync (`bmserver`)
+
+Keep your configuration directory (`bashmenu.yml`, `*.mnu`, `bashmenu.themes`,
+`shortcuts.yml`, `cheat.yml` + `cheat/`, `layouts/`, `notebooks/`, `plugins/`,
+`scripts/`, `templates/`, and `imh/`) synchronized across devices with the
+self-hosted `bmserver` daemon (default port `2274`):
+
+```bash
+# On your server or homelab (or install a template from assets/examples/bmserver/)
+bmserver serve --bind 0.0.0.0:2274 --data-dir /var/lib/bmserver
+bmserver pair alice --profile default
+
+# On each client device
+bm --sync-init http://<server-ip-or-tailnet>:2274
+bm --sync-status   # Dry-run preview
+bm --sync          # Run 3-way sync
+```
+
+Inside the TUI, `bashmenu` runs non-blocking background sync (startup,
+periodic, or debounced after note edits), hot-reloads changed files, displays
+a status gutter badge (`Synced`, `Syncing…`, `Sync: !N`, or `Offline`), uses
+`deleted_at` tombstones for notebook deletions, preserves conflicts as
+`.conflict-<ts>` copies, and backs up remotely deleted non-notebook files to
+`~/.cache/bashmenu/sync-trash/`. Trigger a manual sync anytime with the
+`{sync}` macro (shipped as `<leader> s` in `defaults/shortcuts.yml`, disabled
+by default). See [assets/docs/bmserver.md](assets/docs/bmserver.md) for TLS,
+Tailscale, init templates, and `sync.yml` options.
 
 ![BMPager](assets/images/bmpager.png)
 
@@ -710,11 +742,12 @@ shortcut to edit the currently loaded file.
 ![Cheat](assets/images/cheat-pager.png)
 
 Cheat is basically a wrapper for `bmpager`. It's a command-line tool for
-searching your cheatsheets directory by filename or by YAML frontmatter tag, or
-querying the online `https://cheat.sh` web service via `curl` with `-w` /
-`--web` (e.g., `cheat --web curl`, or `cheat --web` for the standard
-`https://cheat.sh` document), showing an animated `stderr` spinner on TTYs
-(respecting `spinner_style`, with clean `Ctrl+C` cursor restoration).
+searching your cheatsheets directory (default `"{config}/cheat"`, auto-created
+inside your active config folder so it syncs with `bmserver`) by filename or by
+YAML frontmatter tag, or querying the online `https://cheat.sh` web service via
+`curl` with `-w` / `--web` (e.g., `cheat --web curl`, or `cheat --web` for the
+standard `https://cheat.sh` document), showing an animated `stderr` spinner on
+TTYs (respecting `spinner_style`, with clean `Ctrl+C` cursor restoration).
 
 ---
 
@@ -724,9 +757,10 @@ The project is structured as a multi-crate Cargo workspace:
 
 ```text
 crates/
-├── bashmenu-core/    # Shared data models (Serde), macro engine, glyphs, plugin runner, notebooks
+├── bashmenu-core/    # Shared data models (Serde), macro engine, glyphs, plugins, notebooks, sync
 ├── bashmenu-tui/     # Reusable Ratatui widgets, custom borders, modals, wallpaper, transitions, fb
 ├── bashmenu-cli/     # Main 'bashmenu' and 'bm-kitty' binaries
+├── bmserver-cli/     # Lightweight HTTP/HTTPS 'bmserver' profile sync daemon
 ├── ymlcheck-cli/     # Standalone 'ymlcheck' validator binary
 ├── menuedit-cli/     # Visual 'menuedit' and 'shortcutedit' binaries
 ├── themeedit-cli/    # Visual 'themeedit' palette editor binary

@@ -56,7 +56,7 @@ pub const SHORTCUTS_HEADER: &str = r#"# ========================================
 #   {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter},
 #   {theme_editor}, {shortcut_editor}, {env}, {back}, {select},
 #   {toggle_gutter}, {export_config}, {import_config}, {mouse_settings},
-#   {calculator}, {clock}
+#   {calculator}, {clock}, {sync}
 #
 # All target fields (action, command, script, file, message) support the full
 # 6-tier BashMenu macro placeholder engine:
@@ -149,6 +149,7 @@ pub const BUILTIN_ACTIONS: &[(&str, &str)] = &[
     ("{mouse_settings}", "common.gutters.mouse_settings"),
     ("{calculator}", "common.gutters.calculator"),
     ("{clock}", "common.gutters.clock"),
+    ("{sync}", "common.gutters.sync"),
 ];
 
 /// Returns the canonical locale key for a built-in action macro, if recognized.

@@ -24,6 +24,7 @@ pub mod notebook;
 pub mod plugin;
 pub mod shortcuts;
 pub mod spinner;
+pub mod sync;
 pub mod syntax;
 pub mod theme;
 
@@ -101,9 +102,9 @@ pub use notebook::{
     is_reserved_subfolder_name, list_notebook_subfolders, load_notebook, merge_note_content,
     note_attachments_dir, note_slug_from_filename, now_utc_iso8601, parse_note_file, rename_note,
     rename_notebook_folder, resolve_attachment_path, resolve_notebook_path, save_notebook,
-    serialize_note_markdown, slugify_title, sort_notes, validate_notebook_folder_name, NoteItem,
-    NoteMergeResult, NoteSwapFile, Notebook, NotebookFolderEntry, NotebookMeta, NotebookSort,
-    ATTACHMENTS_DIR_NAME, NOTEBOOK_META_FILE,
+    serialize_note_markdown, slugify_title, soft_delete_note, sort_notes,
+    validate_notebook_folder_name, NoteItem, NoteMergeResult, NoteSwapFile, Notebook,
+    NotebookFolderEntry, NotebookMeta, NotebookSort, ATTACHMENTS_DIR_NAME, NOTEBOOK_META_FILE,
 };
 pub use plugin::{
     HtmlPluginCommand, PluginCacheEntry, PluginConfig, PluginDef, PluginDisplayRow, PluginEngine,
@@ -115,6 +116,18 @@ pub use shortcuts::{
     ShortcutEntry, ShortcutsConfig, BUILTIN_ACTIONS, SHORTCUTS_HEADER,
 };
 pub use spinner::{register_unicode_detector, spinner_unicode_enabled, Spinner, SpinnerStyle};
+pub use sync::{
+    atomic_write_file, atomic_write_file_mode, build_file_entry, conflict_copy_path, execute_sync,
+    has_sync_config, is_encrypted_or_local_url, is_excluded_sync_path, load_base_manifest,
+    load_sync_config, load_sync_config_if_present, load_sync_token, matches_sync_categories,
+    pair_with_bmserver, plan_sync, resolve_sync_cache_root, save_base_manifest, save_sync_config,
+    save_sync_token, scan_directory_manifest, sha256_hex, sha256_hex_reader,
+    sync_profile_cache_key, sync_state_cache_path, utc_compact_timestamp, validate_sync_identifier,
+    validate_sync_rel_path, BmServerBackend, ConflictWinner, PairResponse, PutCondition,
+    ServerHealth, SyncAction, SyncBackend, SyncBackendKind, SyncCategories, SyncConfig,
+    SyncFileEntry, SyncManifest, SyncPlan, SyncReport, DEFAULT_BMSERVER_PORT, SYNC_CONFIG_FILE,
+    SYNC_MANIFEST_VERSION, SYNC_TOKEN_FILE,
+};
 pub use syntax::{
     classify_scope_stack, detect_syntax, global_syntax_set, highlight_text_lines,
     DocumentHighlighter, SyntaxSpan, SyntaxToken, MAX_HIGHLIGHT_LINES, MAX_HIGHLIGHT_LINE_BYTES,

@@ -19,6 +19,7 @@
 //! 6. [`ToastRack`]: Displays and auto-dismisses non-blocking bottom-right
 //!    notifications.
 
+mod sync_cli;
 mod ui_rpc;
 
 use anyhow::Result;
@@ -29,9 +30,10 @@ use bashmenu_core::{
     extract_toasts, get_note_by_title, interpolate_placeholders, is_notebooks_root, load_config,
     load_menu, load_notebook, load_shortcuts, load_themes, markdown_reference_text,
     merge_note_content, rename_note, rename_notebook_folder, resolve_notebook_path,
-    resolve_shortcuts_path, save_config, save_notebook, t, BashMenuConfig, ConfirmAction,
-    DateTimePickerKind, ExecutionMode, MacroContext, MenuItem, MenuItemType, MenuSchema, NoteItem,
-    NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification, ToastSeverity,
+    resolve_shortcuts_path, save_config, save_notebook, soft_delete_note, t, BashMenuConfig,
+    ConfirmAction, DateTimePickerKind, ExecutionMode, MacroContext, MenuItem, MenuItemType,
+    MenuSchema, NoteItem, NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification,
+    ToastSeverity,
 };
 use bashmenu_tui::{
     install_panic_hook, is_framebuffer_available, CalculatorAction, CalculatorModal, ClockAction,
@@ -262,6 +264,48 @@ struct Cli {
     /// Automatically confirm overwrite prompts (e.g. for `--import`)
     #[arg(short = 'y', long = "yes")]
     yes: bool,
+
+    /// Pair the active configuration directory with a `bmserver` instance and run initial sync
+    #[arg(
+        long = "sync-init",
+        value_name = "URL",
+        conflicts_with_all = [
+            "sync", "sync_status", "export", "import", "update", "no_config",
+            "calc", "clock", "date_picker", "time_picker", "datetime_picker",
+            "spinner", "imarkdown", "imh"
+        ]
+    )]
+    sync_init: Option<String>,
+
+    /// One-time 6-digit pairing code for `--sync-init` (omit to prompt interactively)
+    #[arg(long = "sync-code", value_name = "CODE", requires = "sync_init")]
+    sync_code: Option<String>,
+
+    /// Custom device label for `--sync-init` (defaults to system hostname)
+    #[arg(long = "device-name", value_name = "NAME", requires = "sync_init")]
+    device_name: Option<String>,
+
+    /// Synchronize the active configuration directory with the configured `bmserver`
+    #[arg(
+        long = "sync",
+        conflicts_with_all = [
+            "sync_init", "sync_status", "export", "import", "update", "no_config",
+            "calc", "clock", "date_picker", "time_picker", "datetime_picker",
+            "spinner", "imarkdown", "imh"
+        ]
+    )]
+    sync: bool,
+
+    /// Preview pending sync actions (dry-run) without modifying local or remote files
+    #[arg(
+        long = "sync-status",
+        conflicts_with_all = [
+            "sync_init", "sync", "export", "import", "update", "no_config",
+            "calc", "clock", "date_picker", "time_picker", "datetime_picker",
+            "spinner", "imarkdown", "imh"
+        ]
+    )]
+    sync_status: bool,
 
     /// Render full-resolution TrueColor background images directly via framebuffer
     #[arg(short, long)]
@@ -1759,6 +1803,37 @@ fn main() -> Result<()> {
         return run_self_update(&cli);
     }
 
+    // Handle headless --sync-init / --sync / --sync-status before launching TUI
+    if cli.sync_init.is_some() || cli.sync || cli.sync_status {
+        let target_cfg_dir = if let Some(ref rdir) = repo_dir {
+            rdir.join("defaults")
+        } else if cli.local {
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        } else if cli.no_config {
+            eprintln!("Error: sync commands cannot be used with --no-config.");
+            std::process::exit(1);
+        } else {
+            bashmenu_core::get_user_config_dir()
+        };
+
+        let res = if let Some(ref url) = cli.sync_init {
+            sync_cli::run_sync_init(
+                &target_cfg_dir,
+                url,
+                cli.sync_code.as_deref(),
+                cli.device_name.as_deref(),
+                cli.yes,
+            )
+        } else {
+            sync_cli::run_sync(&target_cfg_dir, cli.sync_status)
+        };
+        if let Err(e) = res {
+            eprintln!("Sync failed: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     // Handle headless --export / --import CLI operations before launching TUI
     if cli.export.is_some() || cli.import.is_some() {
         let target_cfg_dir = if let Some(ref rdir) = repo_dir {
@@ -2203,6 +2278,19 @@ fn main() -> Result<()> {
     let mut last_spinner_tick = Instant::now();
     let mut last_interaction = Instant::now();
     let mut toast_rack = ToastRack::new();
+    let allow_bg_sync = !bashmenu_core::is_no_save_mode()
+        && !cli.no_config
+        && !cli.repo
+        && !standalone_picker
+        && !standalone_imarkdown
+        && !cli.calc
+        && !cli.clock;
+    let mut sync_manager =
+        sync_cli::BackgroundSyncManager::new(active_config_dir.clone(), allow_bg_sync);
+    menu_view.set_sync_badge(sync_manager.badge_text(use_nerd));
+    if let Some(sync_err_toast) = sync_manager.take_config_error_toast() {
+        toast_rack.add(sync_err_toast);
+    }
     if let Some(err_msg) = startup_config_err {
         let title = t!("bashmenu.toast_config_syntax_title");
         let msg = t!("bashmenu.toast_config_syntax_msg", err => &err_msg);
@@ -2364,6 +2452,25 @@ fn main() -> Result<()> {
         }
         if plugins_updated {
             menu_view.set_plugin_outputs(plugin_engine.cached_snapshot());
+            need_redraw = true;
+        }
+
+        // Poll background profile sync worker & timers
+        let (sync_toasts, sync_badge_changed) = sync_manager.poll();
+        for toast in sync_toasts {
+            toast_rack.add(toast);
+            need_redraw = true;
+        }
+        if sync_badge_changed && menu_view.set_sync_badge(sync_manager.badge_text(use_nerd)) {
+            need_redraw = true;
+        }
+        if sync_manager.pending_reload
+            && matches!(active_modal, ActiveModal::None)
+            && !shortcut_dispatcher.is_leader_pending()
+            && pending_action.is_none()
+        {
+            sync_manager.pending_reload = false;
+            pending_action = Some(MenuAction::Reload);
             need_redraw = true;
         }
 
@@ -3201,6 +3308,9 @@ fn main() -> Result<()> {
             has_fast_activity,
             has_plugins,
         );
+        if let Some(sync_rem) = sync_manager.next_poll_timeout() {
+            poll_timeout = poll_timeout.min(sync_rem);
+        }
         if matches!(active_modal, ActiveModal::Calculator(ref c) if c.has_active_flash()) {
             poll_timeout = poll_timeout.min(Duration::from_millis(15));
         } else if let ActiveModal::Clock(ref m) = active_modal {
@@ -3768,6 +3878,7 @@ fn main() -> Result<()> {
                     }
                 }
                 ActiveModal::NoteViewer(modal) => {
+                    let prev_content = modal.content.clone();
                     let action = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
                         Event::Mouse(mouse) => {
@@ -3794,16 +3905,32 @@ fn main() -> Result<()> {
                         }
                         NoteViewerAction::ContentModified(new_content) => {
                             if let Ok(mut nb) = load_notebook(&modal.filepath) {
-                                add_or_update_note(
-                                    &mut nb,
-                                    NoteItem {
-                                        title: modal.title.clone(),
-                                        content: new_content,
-                                        ..Default::default()
-                                    },
-                                );
-                                let _ =
-                                    save_notebook_or_toast(&modal.filepath, &nb, &mut toast_rack);
+                                let disk_content = get_note_by_title(&nb, &modal.title)
+                                    .map(|n| n.content)
+                                    .unwrap_or_default();
+                                if disk_content != prev_content {
+                                    active_modal =
+                                        ActiveModal::NoteConflict(NoteConflictModal::new(
+                                            &modal.title,
+                                            &modal.filepath,
+                                            &new_content,
+                                            &disk_content,
+                                            &prev_content,
+                                        ));
+                                } else {
+                                    add_or_update_note(
+                                        &mut nb,
+                                        NoteItem {
+                                            title: modal.title.clone(),
+                                            content: new_content,
+                                            ..Default::default()
+                                        },
+                                    );
+                                    if save_notebook_or_toast(&modal.filepath, &nb, &mut toast_rack)
+                                    {
+                                        sync_manager.schedule_debounced_save();
+                                    }
+                                }
                             }
                         }
                         NoteViewerAction::Edit => {
@@ -3930,6 +4057,7 @@ fn main() -> Result<()> {
                                                         modal.content = new_content;
                                                         modal.selected_line = 0;
                                                         modal.scroll_offset = 0;
+                                                        sync_manager.schedule_debounced_save();
                                                         toast_rack.add(ToastNotification::new(
                                                             t!("bashmenu.notes_saved_from_editor"),
                                                             Some(t!("common.dialogs.info_title")),
@@ -4039,6 +4167,7 @@ fn main() -> Result<()> {
                                                 sub.items,
                                                 Some(modal.title.as_str()),
                                             );
+                                            sync_manager.schedule_debounced_save();
                                             active_modal = ActiveModal::NoteViewer(
                                                 NoteViewerModal::new(
                                                     &modal.title,
@@ -4154,6 +4283,7 @@ fn main() -> Result<()> {
                                                 build_notebook_submenu(filepath.as_str(), &nb);
                                             menu_view
                                                 .reload_current_notebook(sub.items, Some(trimmed));
+                                            sync_manager.schedule_debounced_save();
                                         }
                                     }
                                     Err(e) => {
@@ -4180,7 +4310,12 @@ fn main() -> Result<()> {
                         if choice.is_yes() {
                             match load_notebook(filepath.as_str()) {
                                 Ok(mut nb) => {
-                                    if delete_note(&mut nb, note_title.as_str())
+                                    let deleted = if sync_manager.should_soft_delete_notes() {
+                                        soft_delete_note(&mut nb, note_title.as_str())
+                                    } else {
+                                        delete_note(&mut nb, note_title.as_str())
+                                    };
+                                    if deleted
                                         && save_notebook_or_toast(
                                             filepath.as_str(),
                                             &nb,
@@ -4189,6 +4324,7 @@ fn main() -> Result<()> {
                                     {
                                         let sub = build_notebook_submenu(filepath.as_str(), &nb);
                                         menu_view.reload_current_notebook(sub.items, None);
+                                        sync_manager.schedule_debounced_save();
                                     }
                                 }
                                 Err(e) => {
@@ -5212,6 +5348,7 @@ fn main() -> Result<()> {
                                 );
                                 use_nerd = unf;
                                 menu_view.set_use_nerd_fonts(unf);
+                                menu_view.set_sync_badge(sync_manager.badge_text(use_nerd));
                                 let resolved_t =
                                     if bashmenu_core::is_default_theme_spec(&active_theme_name) {
                                         None
@@ -5506,6 +5643,7 @@ fn main() -> Result<()> {
                                 if unf != use_nerd {
                                     use_nerd = unf;
                                     menu_view.set_use_nerd_fonts(use_nerd);
+                                    menu_view.set_sync_badge(sync_manager.badge_text(use_nerd));
                                     let resolved_t =
                                         if bashmenu_core::is_default_theme_spec(&active_theme_name)
                                         {
@@ -5536,6 +5674,7 @@ fn main() -> Result<()> {
                                 if unf != use_nerd {
                                     use_nerd = unf;
                                     menu_view.set_use_nerd_fonts(use_nerd);
+                                    menu_view.set_sync_badge(sync_manager.badge_text(use_nerd));
                                     let resolved_t =
                                         if bashmenu_core::is_default_theme_spec(&active_theme_name)
                                         {
@@ -5693,6 +5832,7 @@ fn main() -> Result<()> {
                             if unf != use_nerd {
                                 use_nerd = unf;
                                 menu_view.set_use_nerd_fonts(use_nerd);
+                                menu_view.set_sync_badge(sync_manager.badge_text(use_nerd));
                                 let resolved_t =
                                     if bashmenu_core::is_default_theme_spec(&active_theme_name) {
                                         None
@@ -5826,6 +5966,7 @@ fn main() -> Result<()> {
                                                 sub.items,
                                                 Some(modal.note_title.as_str()),
                                             );
+                                            sync_manager.schedule_debounced_save();
                                         }
                                         Err(e) => {
                                             toast_rack.add(ToastNotification {
@@ -5887,6 +6028,7 @@ fn main() -> Result<()> {
                                                 sub.items,
                                                 Some(copy_title.as_str()),
                                             );
+                                            sync_manager.schedule_debounced_save();
                                         }
                                         Err(e) => {
                                             toast_rack.add(ToastNotification {
@@ -6264,6 +6406,12 @@ fn main() -> Result<()> {
                                 .with_footer(t!("clock.footer")),
                             );
                         }
+                        MenuAction::Sync => {
+                            if let Some(toast) = sync_manager.trigger_manual() {
+                                toast_rack.add(toast);
+                            }
+                            menu_view.set_sync_badge(sync_manager.badge_text(use_nerd));
+                        }
                         MenuAction::ExportConfig => {
                             if cli.no_config {
                                 push_error_toast(
@@ -6407,6 +6555,11 @@ fn main() -> Result<()> {
                             );
                             menu_view.set_use_nerd_fonts(use_nerd);
                             menu_view.set_config(config.clone());
+                            sync_manager.reload_config();
+                            menu_view.set_sync_badge(sync_manager.badge_text(use_nerd));
+                            if let Some(sync_err_toast) = sync_manager.take_config_error_toast() {
+                                toast_rack.add(sync_err_toast);
+                            }
 
                             if let Ok(new_menu) = load_menu(&menu_path) {
                                 menu_view.reload_menu(new_menu);

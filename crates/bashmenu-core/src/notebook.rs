@@ -1343,6 +1343,43 @@ pub fn delete_note(nb: &mut Notebook, title: &str) -> bool {
     true
 }
 
+/// Soft-deletes a note by writing a `deleted_at` UTC tombstone timestamp into
+/// its frontmatter instead of hard-deleting the file immediately.
+///
+/// Used when profile sync is enabled so deletions propagate cleanly across
+/// devices without resurrecting from offline peers. Active note queries
+/// (`get_notes`, `get_note_by_title`, `build_notebook_submenu`) automatically
+/// hide notes with `deleted_at.is_some()`.
+pub fn soft_delete_note(nb: &mut Notebook, title: &str) -> bool {
+    let Some(idx) = nb
+        .notes
+        .iter()
+        .position(|n| n.deleted_at.is_none() && n.title == title)
+    else {
+        return false;
+    };
+
+    // If the note was never persisted to disk yet, simply remove it from memory.
+    if nb.notes[idx].filename.is_none() {
+        nb.notes.remove(idx);
+        return true;
+    }
+
+    let now = now_utc_iso8601();
+    let note = &mut nb.notes[idx];
+    if note.id.is_none() {
+        note.id = Some(generate_note_id());
+    }
+    if note.created.is_none() {
+        note.created = Some(now.clone());
+    }
+    note.deleted_at = Some(now.clone());
+    note.modified = Some(now);
+    note.is_dropin = false;
+    note.dirty = true;
+    true
+}
+
 /// A discovered notebook or subfolder entry inside a notebooks root or notebook directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotebookFolderEntry {
@@ -2557,5 +2594,45 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&external);
+    }
+
+    #[test]
+    fn test_soft_delete_note_writes_tombstone_and_hides_from_active_queries() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = unique_tmp_dir("nb_soft_delete");
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut nb = Notebook::new("SyncNotes");
+        add_or_update_note(
+            &mut nb,
+            NoteItem {
+                title: "Ephemeral".to_string(),
+                content: "Sync me then delete me".to_string(),
+                ..Default::default()
+            },
+        );
+        save_notebook(&dir, &nb).unwrap();
+
+        let mut loaded = load_notebook(&dir).unwrap();
+        assert_eq!(get_notes(&loaded).len(), 1);
+        let filename = loaded.notes[0].filename.clone().unwrap();
+
+        assert!(soft_delete_note(&mut loaded, "Ephemeral"));
+        assert!(get_notes(&loaded).is_empty());
+        assert!(get_note_by_title(&loaded, "Ephemeral").is_none());
+
+        save_notebook(&dir, &loaded).unwrap();
+        // File remains on disk as a tombstone with deleted_at frontmatter.
+        assert!(dir.join(&filename).is_file());
+
+        let reloaded = load_notebook(&dir).unwrap();
+        assert!(get_notes(&reloaded).is_empty());
+        assert_eq!(reloaded.notes.len(), 1);
+        assert!(reloaded.notes[0].deleted_at.is_some());
+        assert!(reloaded.notes[0].id.is_some());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

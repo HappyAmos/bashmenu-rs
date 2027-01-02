@@ -214,10 +214,10 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
   `action`, including `{help}`, `{theme_picker}` (theme selector),
   `{layout_picker}` (menu HTML layout picker), `{note_layout_picker}` (note
   HTML layout picker), `{mouse_settings}`, `{calculator}` (alias `{calc}`),
-  `{clock}`, and `{env}` (all 20 listed under [`shortcuts.yml`](#shortcuts-yml)
-  below). Legacy standalone types (`theme_selector`,
-  `layout_picker`, `note_layout_picker`) remain supported for backwards
-  compatibility, though new menus should use `type: builtin`.
+  `{clock}`, `{sync}`, and `{env}` (all 21 listed under
+  [`shortcuts.yml`](#shortcuts-yml) below). Legacy standalone types
+  (`theme_selector`, `layout_picker`, `note_layout_picker`) remain supported
+  for backwards compatibility, though new menus should use `type: builtin`.
 - **Unrecognized types:** Any unknown `type` value displays with a `[???]`
   badge and `"Unknown Type"` label inside `menuedit`.
 
@@ -550,14 +550,17 @@ my_theme:
 
 ### Built-In Action Macros (`type: builtin`)
 
-When `type: builtin` is set, `action` accepts any of these 20 macros (and
+When `type: builtin` is set, `action` accepts any of these 21 macros (and
 omitting `description` auto-fills the localized label):
 
 `{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
 `{mouse_settings}`, `{calculator}` (`{calc}` alias in menus), `{clock}`,
-`{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
-`{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`, `{select}`,
-`{toggle_gutter}`, `{export_config}`, `{import_config}`.
+`{sync}`, `{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`,
+`{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`,
+`{select}`, `{toggle_gutter}`, `{export_config}`, `{import_config}`.
+
+`defaults/shortcuts.yml` ships `<leader> s` bound to `{sync}` with
+`enabled: false` and `show_in_gutter: false`.
 
 ### Example `shortcuts.yml`
 
@@ -769,11 +772,17 @@ Validate a notebooks root or single notebook directory recursively with
 ## 6. `cheat.yml` (Cheatsheet Directory)
 
 `cheat.yml` contains a single required key pointing to the root directory
-of your local Markdown cheatsheets (leading `~` expands to `$HOME`):
+of your local Markdown cheatsheets. Defaults to `"{config}/cheat"`, expanding
+`{config}` / `{config_dir}` (the directory containing `cheat.yml`), `{home}`,
+and leading `~`. When `{config}` or `{config_dir}` is used, `cheat`
+auto-creates the directory if missing (unless `--no-save` is set).
 
 ```yaml
-dir: ~/cheat
+dir: "{config}/cheat"
 ```
+
+For optional profile sync configuration (`sync.yml`, which is local-only and
+never synced), see [bmserver.md](bmserver.md#sync-yml).
 
 ---
 

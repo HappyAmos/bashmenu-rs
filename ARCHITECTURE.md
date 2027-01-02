@@ -27,9 +27,10 @@ bashmenu-rs/
 ├── assets/                       # Documentation, about/demo Markdown, wallpapers, man page
 ├── locales/                      # YAML localization catalogs (en_us, es_es, ar_sa, etc.)
 └── crates/
-    ├── bashmenu-core/            # Shared data models, Serde loaders, macro & plugin engines, notebooks
+    ├── bashmenu-core/            # Shared data models, Serde loaders, macro/plugin/sync engines, notebooks
     ├── bashmenu-tui/             # Reusable Ratatui widgets, custom borders, modals, wallpaper, transitions, fb
-    ├── bashmenu-cli/             # Main app (bashmenu / bm) and bm-kitty terminal/PTY proxy
+    ├── bashmenu-cli/             # Main app (bashmenu / bm), background sync manager, and bm-kitty proxy
+    ├── bmserver-cli/             # Lightweight HTTP/HTTPS profile sync daemon (bmserver)
     ├── ymlcheck-cli/             # YAML schema validator and configuration linter (ymlcheck)
     ├── menuedit-cli/             # Visual menu tree editor (menuedit) & shortcut editor (shortcutedit)
     ├── themeedit-cli/            # Visual theme & palette editor with split preview (themeedit)
@@ -65,14 +66,14 @@ bashmenu-rs/
     `BASHMENU_BUILD_COMMIT` (short 7-char Git SHA via `BASHMENU_GIT_SHA` or
     `git rev-parse --short=7 HEAD`), `BASHMENU_BUILD_INFO` (`"<Channel>: <sha>"`),
     and `FULL_VERSION` (`"<version> | <Channel>: <sha>"`), used by `-V` /
-    `--version` across all 9 workspace binaries.
+    `--version` across all 10 workspace binaries.
 - **`menu.rs`**: Custom Serde deserializer mapping list-of-maps menu schemas into strongly-typed `MenuItem` vectors while retaining label-as-key YAML syntax. Supports nested submenus, linked external `.mnu` menus (`type: menu`), built-in action macros (`type: builtin`), commands, scripts, file editors, notebooks, toast popups, confirmation dialogs, and all four `ExecutionMode` variants (`Console`, `KittyConsole`, `Streaming`, `Interactive`). Provides `MenuItem::transition_enabled()` to allow individual items to opt out via `transition: false`.
 - **`theme.rs`**: Multi-tier theme models supporting 256 colors, TrueColor RGB hex, 16-color and 8-color ANSI fallbacks, layout overrides (`*_layout`), `display_*` defaults, optional `spinner_style` override, marquee/divider/toast configuration (`MarqueeConfig`, `DividerConfig`, `ToastConfig`), CP437 ASCII translations, `WallpaperConfig` (`mode`: `"halfblock"` / `"quarterblock"`), and custom box-drawing borders (`WindowBorders`).
 - **`shortcuts.rs`**: Parses and serializes `shortcuts.yml` (`ShortcutsConfig`,
-  `ShortcutEntry`). Defines `BUILTIN_ACTIONS` (20 macros including
-  `{mouse_settings}`, `{calculator}`, and `{clock}`), enforces key normalization
-  (`normalize_key_spec`), chord validation, and header comment preservation
-  (`SHORTCUTS_HEADER`).
+  `ShortcutEntry`). Defines `BUILTIN_ACTIONS` (21 macros including
+  `{mouse_settings}`, `{calculator}`, `{clock}`, and `{sync}`), enforces key
+  normalization (`normalize_key_spec`), chord validation, and header comment
+  preservation (`SHORTCUTS_HEADER`).
 - **`notebook.rs`**: Folder-based Markdown notebook engine (`Notebook`,
   `NotebookMeta`, `NoteItem`, `NotebookFolderEntry`) supporting Notebooks Root
   auto-discovery (`{notebooks_dir}`), nested subfolders (pinned above notes;
@@ -93,6 +94,26 @@ bashmenu-rs/
   `cheat` stay lean without pulling in `ratatui`. Uses a shared monotonic
   epoch, automatic `ascii` fallback on bare Linux TTYs (`TERM=linux`), and
   `register_unicode_detector()` for runtime TTF capability wiring.
+- **`sync/` (`mod.rs`, `bmserver_client.rs`)**: Transport-agnostic 3-way
+  profile sync engine synchronizing config files, menus, themes, shortcuts,
+  `cheat.yml` + `cheat/`, `layouts/`, `notebooks/` (including `.notebook.yml`
+  leaf files), `plugins/`, `scripts/`, `templates/`, and `imh/` while excluding
+  `assets/`, `locales/`, `fonts/`, `sync.yml`, `.sync-token`, symlinks, and
+  temp/backup files. Exposes:
+  - **`SyncBackend` trait**: Abstract transport contract (`health`, `manifest`,
+    `get_file`, `put_file` with `PutCondition::IfMatch` / `IfNoneMatch`,
+    `move_file`, `delete_file`).
+  - **3-way reconciliation (`plan_sync`, `execute_sync`)**: Reconciles `local`,
+    `base` (`~/.cache/bashmenu/sync/<24-hex-key>.json`), and `remote`
+    manifests. Detects unique-UUID notebook and sibling `attachments/<slug>/`
+    renames, preserves concurrent edits as `.conflict-<YYYYMMDD-HHMMSS>` copies
+    (assigning a fresh UUID v4 `id:` on notebook copies), preserves Unix `+x`
+    permissions, checkpoints base state incrementally, and moves remotely
+    deleted non-notebook files into `~/.cache/bashmenu/sync-trash/<key>/<ts>/`
+    when `trash_remote_deletes: true`.
+  - **`BmServerBackend` & `pair_with_bmserver`**: `ureq` + `rustls` HTTP/HTTPS
+    client for `bmserver` v1 endpoints with zero redirects, 30s timeouts (20s
+    for pairing), ETag SHA-256 verification, and 64 MiB download caps.
 
 ### 3.2 Macro & Glyph Interpolation Engine (`bashmenu-core`)
 - **6-Tier Recursive Evaluation**:
@@ -287,7 +308,12 @@ bashmenu-rs/
 - **`bashmenu` (`bm`)**: Primary interactive menu system with submenu stacks,
   dynamic plugin rendering, visual transitions, screensavers, child process
   suspension (including `kitty_console` via `kitty_fb_console.rs`), config
-  bundle `--export`/`--import`, standalone `--imarkdown`/`--imh`,
+  bundle `--export`/`--import`, profile sync CLI (`--sync-init`, `--sync-code`,
+  `--device-name`, `--sync`, `--sync-status`) and non-blocking
+  `BackgroundSyncManager` (`sync_cli.rs`, with single-flight worker thread,
+  `config_generation` reload fencing, 3s save debounce, `pending_reload`
+  hot-reload, sticky conflict badges, and fail-safe `deleted_at` soft-delete
+  guards), standalone `--imarkdown`/`--imh`,
   `--calc`/`--calculator`, `--clock`, `--date-picker`, `--time-picker`,
   `--datetime-picker` (with `--24h`, `--seconds`, `--monday-first`,
   `--adjacent-days`/`--no-adjacent-days`, rendering on `/dev/tty` or `stderr`
@@ -302,6 +328,15 @@ bashmenu-rs/
   `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
   `--update-fonts`, `--force-binary`) with
   `.install-meta` (`mode=binary|git|source`) and `dpkg -S` source detection.
+- **`bmserver` (`bmserver-cli`)**: Lightweight, init-agnostic HTTP/HTTPS sync
+  daemon (`serve`, `pair`, `devices`, `revoke`; default bind `0.0.0.0:2274`).
+  Provides multi-user/multi-profile storage (`users/<user>/profiles/<profile>/`),
+  cross-process `flock(LOCK_EX)` locking, SHA-256 hashed 6-digit single-use
+  pairing tickets (5-guess burn + per-IP HTTP `429` limiter), SHA-256 hashed
+  `bm_live_*` bearer tokens, streaming 64 MiB uploads/downloads, optional
+  pure-Rust `rustls` (`ring`) TLS, `--pid-file` handling, and graceful
+  `SIGTERM`/`SIGINT` shutdown. Init templates live in
+  `assets/examples/bmserver/`.
 - **`bm-kitty`**: Standalone Linux `/dev/fb0` framebuffer terminal emulator
   and Unix desktop/SSH PTY shortcut proxy (`--font`, `-c`/`--config`,
   `--shortcuts`, `--no-shortcuts`, `--scrollback`, `-V`/`--version`, optional

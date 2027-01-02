@@ -15,6 +15,7 @@ specification, or feature guide.
 | :--- | :--- | :--- |
 | [bashmenu.md](bashmenu.md) | `bashmenu` (`bm`) | Main interactive menu engine, CLI flags, navigation, execution modes, and framebuffer mode. |
 | [bashmenu.md](bashmenu.md#bm-kitty) | `bm-kitty` | Standalone `/dev/fb0` framebuffer terminal emulator (`$SHELL`, scrollback, leader-key chords) and Kitty Graphics wrapper (native passthrough in Kitty/Ghostty/WezTerm). |
+| [bmserver.md](bmserver.md) | `bmserver` | Self-hosted HTTP/HTTPS profile sync daemon (port `2274`), init templates, pairing codes, `sync.yml`, and TUI background sync. |
 | [menuedit.md](menuedit.md) | `menuedit` | Visual menu tree editor, property inspector, import/export (`F6`/`F7`), and `--merge`. |
 | [bashedit.md](bashedit.md) | `bashedit` | Built-in text editor with syntax highlighting, spell check (`F10`/`F12`), and swap recovery. |
 | [themeedit.md](themeedit.md) | `themeedit` | Visual theme and palette editor with live preview, 256/TrueColor picker, and wallpapers. |
@@ -134,6 +135,8 @@ menus, plugins, or `[IMH]` documents (every link works inside `bmpager` via
   [Templates (`defaults/templates/`)](plugins-and-scripts.md#templates)
 - [`shortcuts.yml` Schema](schema.md#shortcuts-yml) and
   [Standalone `bm-kitty` Terminal Emulator](bashmenu.md#bm-kitty)
+- [Profile Sync & `bmserver`](bmserver.md) — daemon setup, init templates,
+  `sync.yml`, CLI `--sync-*` flags, `{sync}`, badges, and tombstones
 - [Standalone Loading Spinner (`bm --spinner`)](bashmenu.md#spinner) — 9
   monochrome styles, automatic in-app/inline/`cheat -w` spinners, and exit-code
   preservation

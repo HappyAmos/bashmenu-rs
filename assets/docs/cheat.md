@@ -61,8 +61,12 @@ cheat --web curl
 4. Repository `defaults/cheat.yml` or local fallback paths.
 
 If no `cheat.yml` exists, `cheat` creates `~/.config/bashmenu/cheat.yml`
-pointing to `dir: ~/cheat`. See [schema.md](schema.md#cheat-yml) for the
-file format.
+pointing to `dir: "{config}/cheat"` (auto-creating the `cheat/` directory
+unless `--no-save` is set). `{config}` / `{config_dir}` expand to the parent
+directory of `cheat.yml`, `{home}` expands to `$HOME`, and leading `~` expands
+to `$HOME`. Storing cheatsheets under `{config}/cheat` keeps them inside your
+profile so they sync automatically with `bmserver`. See
+[schema.md](schema.md#cheat-yml) for the file format.
 
 ---
 

@@ -33,8 +33,8 @@ body:
     id: binary
     attributes:
       label: Affected Tool / Binary
-      description: Which binary or crate is affected (e.g., bashmenu, bashedit, themeedit, menuedit, shortcutedit, bmpager, cheat, ymlcheck)?
-      placeholder: e.g. bashmenu, themeedit
+      description: Which binary or crate is affected (e.g., bashmenu, bm-kitty, bmserver, bashedit, themeedit, menuedit, shortcutedit, bmpager, cheat, ymlcheck)?
+      placeholder: e.g. bashmenu, bmserver, themeedit
     validations:
       required: false
 

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.bashmenu.bmserver</string>
+  <key>UserName</key>
+  <string>_bmserver</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>BMSERVER_DATA_DIR</key>
+    <string>/var/lib/bmserver</string>
+  </dict>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/bmserver</string>
+    <string>serve</string>
+    <string>--bind</string>
+    <string>0.0.0.0:2274</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/var/log/bmserver.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/var/log/bmserver.err.log</string>
+</dict>
+</plist>

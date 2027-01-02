@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+
+name="bmserver"
+description="BashMenu-RS Sync Server"
+command="/usr/local/bin/bmserver"
+command_args="serve --bind \"${BMSERVER_BIND:-0.0.0.0:2274}\" --data-dir \"${BMSERVER_DATA_DIR:-/var/lib/bmserver}\""
+command_user="${BMSERVER_USER:-bmserver}:${BMSERVER_GROUP:-bmserver}"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/bmserver.log"
+error_log="/var/log/bmserver.log"
+
+depend() {
+    need net
+}

@@ -39,6 +39,10 @@ pub enum BashMenuError {
     /// Save blocked because `--no-save` (`-N`) / `BASHMENU_NO_SAVE=1` mode is active
     #[error("Saving is disabled (--no-save mode active).")]
     NoSaveMode,
+
+    /// Synchronization error (validation, transport, or conflict)
+    #[error("Sync error: {0}")]
+    Sync(String),
 }
 
 /// Convenience result type using BashMenuError

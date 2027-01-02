@@ -52,6 +52,8 @@ pub enum MenuAction {
     Calculator,
     /// Open built-in popup Clock / Stopwatch / Countdown Timer (`{clock}`)
     Clock,
+    /// Trigger background profile sync (`{sync}`)
+    Sync,
     /// Open configuration `.zip` export file picker (`{export_config}`)
     ExportConfig,
     /// Open configuration `.zip` import file picker (`{import_config}`)
@@ -167,6 +169,8 @@ pub struct MenuView {
     status_gutter: String,
     /// Optional live background clock/stopwatch/timer badge appended to status gutter
     clock_badge: Option<String>,
+    /// Optional live background profile sync badge appended to status gutter
+    sync_badge: Option<String>,
     /// Whether to show selection indicator on menu items
     show_indicator: bool,
     /// Whether to show icons on menu items
@@ -264,6 +268,7 @@ impl MenuView {
             use_nerd_fonts,
             status_gutter,
             clock_badge: None,
+            sync_badge: None,
             show_indicator: true,
             show_icon: true,
             show_shortcuts: true,
@@ -626,6 +631,39 @@ impl MenuView {
         } else {
             false
         }
+    }
+
+    /// Updates the live background profile sync badge shown in the status
+    /// gutter. Returns `true` if changed and a redraw is needed.
+    pub fn set_sync_badge(&mut self, badge: Option<String>) -> bool {
+        if self.sync_badge != badge {
+            self.sync_badge = badge;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Returns the effective status-gutter tokens, including any active
+    /// background clock and profile-sync badges. Shared across rendering and
+    /// mouse hit-testing so gutter geometry always matches.
+    fn effective_status_tokens(&self) -> Vec<&str> {
+        let mut tokens: Vec<&str> = if self.status_gutter.is_empty() {
+            Vec::new()
+        } else {
+            self.status_gutter
+                .split('|')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect()
+        };
+        if let Some(ref badge) = self.clock_badge {
+            tokens.push(badge.as_str());
+        }
+        if let Some(ref badge) = self.sync_badge {
+            tokens.push(badge.as_str());
+        }
+        tokens
     }
 
     /// Sets whether selection indicators are displayed
@@ -1033,6 +1071,9 @@ impl MenuView {
                 .collect()
         };
         if let Some(ref badge) = self.clock_badge {
+            status_tokens.push(badge.as_str());
+        }
+        if let Some(ref badge) = self.sync_badge {
             status_tokens.push(badge.as_str());
         }
         let (left_gutter_w, right_gutter_w, _) =
@@ -1508,6 +1549,7 @@ impl MenuView {
             "{mouse_settings}" => Some(MenuAction::MouseSettings),
             "{calculator}" | "{calc}" => Some(MenuAction::Calculator),
             "{clock}" => Some(MenuAction::Clock),
+            "{sync}" => Some(MenuAction::Sync),
             "{export_config}" => Some(MenuAction::ExportConfig),
             "{import_config}" => Some(MenuAction::ImportConfig),
             "{text_editor}" => Some(MenuAction::LaunchEditor),
@@ -1806,15 +1848,7 @@ impl MenuView {
                     let has_bottom_gutter = has_help || has_bottom_status;
                     let split_bottom = has_help && has_bottom_status;
                     let has_plugins = self.layout.has_plugins_section();
-                    let status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
-                        Vec::new()
-                    } else {
-                        self.status_gutter
-                            .split('|')
-                            .map(|s| s.trim())
-                            .filter(|s| !s.is_empty())
-                            .collect()
-                    };
+                    let status_tokens = self.effective_status_tokens();
                     let (left_gutter_w, right_gutter_w, sep_x) = if split_bottom {
                         calculate_gutter_dimensions(w, &status_tokens)
                     } else {
@@ -2336,6 +2370,9 @@ impl MenuView {
                 .collect()
         };
         if let Some(ref badge) = self.clock_badge {
+            status_tokens.push(badge.as_str());
+        }
+        if let Some(ref badge) = self.sync_badge {
             status_tokens.push(badge.as_str());
         }
         let (left_gutter_w, right_gutter_w, sep_x) = if split_bottom {
@@ -6053,6 +6090,9 @@ impl MenuView {
         if let Some(ref badge) = self.clock_badge {
             status_tokens.push(badge.as_str());
         }
+        if let Some(ref badge) = self.sync_badge {
+            status_tokens.push(badge.as_str());
+        }
         let split_bottom = self.layout.has_status_gutter()
             && self.layout.gutter_mode() != GutterLayoutMode::TopStatusBottomHelp;
         let (left_gutter_w, _, _) = if split_bottom {
@@ -6090,6 +6130,9 @@ impl MenuView {
                 .collect()
         };
         if let Some(ref badge) = self.clock_badge {
+            status_tokens.push(badge.as_str());
+        }
+        if let Some(ref badge) = self.sync_badge {
             status_tokens.push(badge.as_str());
         }
         let (left_gutter_w, right_gutter_w, sep_x) = calculate_gutter_dimensions(w, &status_tokens);

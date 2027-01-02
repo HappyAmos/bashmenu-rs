@@ -10,7 +10,7 @@
 #   {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter},
 #   {theme_editor}, {shortcut_editor}, {env}, {back}, {select},
 #   {toggle_gutter}, {export_config}, {import_config}, {mouse_settings},
-#   {calculator}, {clock}
+#   {calculator}, {clock}, {sync}
 #
 # All target fields (action, command, script, file, message) support the full
 # 6-tier BashMenu macro placeholder engine:
@@ -123,6 +123,12 @@ shortcuts:
   command: ping -c 4 {param:prompt=Enter Host or IP:}
   execution_mode: streaming
   window_percent: 70
+  show_in_gutter: false
+- key: <leader> s
+  description: Sync Profile
+  type: builtin
+  action: "{sync}"
+  enabled: false
   show_in_gutter: false
 - key: <leader> t
   description: Interactive Shell

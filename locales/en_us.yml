@@ -47,6 +47,7 @@ common:
     mouse_settings: "Mouse Settings"
     calculator: "Calculator"
     clock: "Clock / Timer"
+    sync: "Sync Profile"
     editor: "Editor"
     edit: "Edit"
     refresh: "Refresh"

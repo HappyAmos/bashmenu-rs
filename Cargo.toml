@@ -9,6 +9,7 @@ members = [
     "crates/bashedit-cli",
     "crates/bmpager-cli",
     "crates/cheat-cli",
+    "crates/bmserver-cli",
 ]
 resolver = "2"
 
@@ -49,6 +50,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 fontdue = "0.9"
 resvg = { version = "0.51", default-features = false, features = ["svgz", "text", "system-fonts"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+getrandom = "0.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 uuid = { version = "1", features = ["v4"] }
 

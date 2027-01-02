@@ -235,6 +235,7 @@ Use these in `shortcuts.yml` (`type: builtin`) or `bashmenu.mnu` (`type: builtin
 | `{mouse_settings}` | Open the Linux TTY mouse and touchpad settings modal. |
 | `{calculator}` | Open the built-in popup calculator (`{calc}` alias in menus). |
 | `{clock}` | Open the built-in Clock, Stopwatch, and Countdown Timer modal. |
+| `{sync}` | Trigger a manual background profile sync with `bmserver` (see [bmserver.md](bmserver.md)). |
 | `{text_editor}` | Launch `bashedit` text editor. |
 | `{menu_editor}` | Launch `menuedit` menu editor. |
 | `{refresh}` | Refresh menu, plugins, and command cache. |

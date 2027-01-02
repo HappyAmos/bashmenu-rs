@@ -46,6 +46,7 @@ common:
     mouse_settings: "إعدادات الفأرة"
     calculator: "الآلة الحاسبة"
     clock: "الساعة / المؤقت"
+    sync: "مزامنة الملف الشخصي"
     editor: "المحرر"
     edit: "تعديل"
     refresh: "تحديث"

@@ -1,0 +1,22 @@
+[package]
+name = "bmserver-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "bmserver"
+path = "src/main.rs"
+
+[dependencies]
+bashmenu-core = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rustls = { workspace = true }
+rustls-pki-types = { workspace = true }
+getrandom = { workspace = true }
+libc = { workspace = true }

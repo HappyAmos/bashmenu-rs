@@ -15,6 +15,7 @@
 - [Standalone Loading Spinner (`--spinner`)](#spinner)
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
+- [Profile Sync (`bmserver`)](#profile-sync)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
 - [Building from Source](#building-from-source)
 - [Updating In-Place (`--update`)](#self-update)
@@ -57,7 +58,12 @@ You can also launch it with the `bm` symlink created by the installer.
 | `-N`, `--no-save` | — | Load configs normally, but block all saves in `bashmenu` and child apps. |
 | `--export` | `<FILE>` | Export active config folder to a `.zip` bundle and exit. |
 | `--import` | `<FILE>` | Import a `.zip` bundle into the active config folder and exit. |
-| `-y`, `--yes` | — | Auto-confirm overwrite prompts (such as `--import`), and skip interactive prompts during `--update` (including staged-update review). |
+| `-y`, `--yes` | — | Auto-confirm overwrite prompts (such as `--import` or `--sync-init` initial merge), and skip interactive prompts during `--update` (including staged-update review). |
+| `--sync-init` | `<URL>` | Pair active config directory with a `bmserver` instance and run initial sync. |
+| `--sync-code` | `<CODE>` | With `--sync-init`: one-time 6-digit pairing code (omit to prompt interactively). |
+| `--device-name` | `<NAME>` | With `--sync-init`: custom device label (defaults to system hostname). |
+| `--sync` | — | Synchronize active config directory with the configured `bmserver`. |
+| `--sync-status` | — | Preview pending sync actions (dry-run) without modifying local or remote files. |
 | `-i`, `--image` | — | Draw wallpaper via Linux framebuffer. |
 | `-l`, `--locale` | `<CODE>` | Override active locale (e.g., `es_ES`). |
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
@@ -504,7 +510,8 @@ paths:
   `{dir_picker:...}`, `{date_picker:...}`, `{time_picker:...}`,
   `{datetime_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
   `{layout_picker}`, `{note_layout_picker}`, `{mouse_settings}`,
-  `{calculator}` (`{calc}`), `{clock}`, `{export_config}`, `{import_config}`
+  `{calculator}` (`{calc}`), `{clock}`, `{sync}`, `{export_config}`,
+  `{import_config}`
 - **Glyphs & Escaping:** `{nf:<char>:<hex>:<emoji>}`, `{ascii:<NNN>}`, and
   `{{literal}}` to output literal braces.
 
@@ -536,6 +543,39 @@ Import rejects unsafe paths (such as `..` path traversal) and unrelated
 preserves `+x` script permissions, and live-reloads your active config,
 themes, menus, and layouts inside the TUI. Both `--export` and `--import` are
 blocked when `--no-save` (`-N`) is active.
+
+---
+
+<a id="profile-sync"></a>
+## Profile Sync (`bmserver`)
+
+When `<config_dir>/sync.yml` is configured via `bm --sync-init <URL>`,
+`bashmenu` syncs your active config directory (`bashmenu.yml`, `*.mnu`,
+`bashmenu.themes`, `shortcuts.yml`, `cheat.yml` + `cheat/`, `layouts/`,
+`notebooks/`, `plugins/`, `scripts/`, `templates/`, and `imh/`) against a
+self-hosted `bmserver` daemon (default port `2274`):
+
+```bash
+bm --sync-init http://homelab.ts.net:2274
+bm --sync-status
+bm --sync
+```
+
+- **TUI background sync:** Runs non-blocking on startup (`sync_on_startup`),
+  periodically (`auto_sync_interval_secs`), and 3 seconds after note edits
+  (`sync_on_save`), hot-reloading changed local files automatically. Disabled
+  under `--no-save`, `--no-config`, `--repo`, standalone pickers,
+  `--imarkdown`/`--imh`, `--calc`, and `--clock`.
+- **Manual trigger (`{sync}`):** Shipped as `<leader> s` in
+  `defaults/shortcuts.yml` (`enabled: false`, `show_in_gutter: false`).
+- **Badges & safety:** Status gutter shows `Syncing…`, `Synced`, sticky
+  `Sync: !N`, or `Offline`. Notebook deletions write `deleted_at` tombstones
+  (failing safe if `sync.yml` is malformed); conflicts save `.conflict-<ts>`
+  copies; remotely deleted non-notebook files move to
+  `~/.cache/bashmenu/sync-trash/`.
+
+See [bmserver.md](bmserver.md) for daemon setup, init templates, TLS,
+Tailscale, and full `sync.yml` options.
 
 ---
 
@@ -588,7 +628,7 @@ cd bashmenu-rs
 ./install.sh
 ```
 
-`./install.sh` builds all nine workspace binaries in release mode and
+`./install.sh` builds all ten workspace binaries in release mode and
 installs them to `~/.local/bin` (or `/usr/local/bin` as root). When creating a
 fresh `bashmenu.yml` (or during `--overwrite`), it infers `user.units` from the
 system locale (`LC_ALL`/`LC_MEASUREMENT`/`LANG` territory `US`/`LR`/`MM` ->

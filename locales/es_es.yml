@@ -45,6 +45,7 @@ common:
     mouse_settings: "Ajustes de Ratón"
     calculator: "Calculadora"
     clock: "Reloj / Temporizador"
+    sync: "Sincronizar Perfil"
     editor: "Editor"
     edit: "Editar"
     refresh: "Actualizar"

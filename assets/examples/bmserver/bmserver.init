@@ -1,0 +1,60 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          bmserver
+# Required-Start:    $network $remote_fs
+# Required-Stop:     $network $remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: BashMenu-RS Sync Server
+### END INIT INFO
+
+DAEMON="/usr/local/bin/bmserver"
+USER="bmserver"
+PIDDIR="/var/run/bmserver"
+PIDFILE="$PIDDIR/bmserver.pid"
+DATA_DIR="/var/lib/bmserver"
+BIND_ADDR="0.0.0.0:2274"
+LOGDIR="/var/log/bmserver"
+LOGFILE="$LOGDIR/bmserver.log"
+
+case "$1" in
+  start)
+    echo "Starting bmserver..."
+    install -d -m 0750 -o "$USER" -g "$USER" "$PIDDIR" "$LOGDIR"
+    if command -v start-stop-daemon >/dev/null 2>&1; then
+      start-stop-daemon --start --background --chuid "$USER" \
+        --exec "$DAEMON" -- serve --bind "$BIND_ADDR" --data-dir "$DATA_DIR" --pid-file "$PIDFILE"
+    else
+      su -s /bin/sh "$USER" -c \
+        "nohup \"$DAEMON\" serve --bind \"$BIND_ADDR\" --data-dir \"$DATA_DIR\" --pid-file \"$PIDFILE\" >>\"$LOGFILE\" 2>&1 &"
+    fi
+    ;;
+  stop)
+    echo "Stopping bmserver..."
+    if [ -f "$PIDFILE" ]; then
+      PID="$(cat "$PIDFILE")"
+      kill "$PID" 2>/dev/null || true
+      i=0
+      while [ "$i" -lt 10 ] && kill -0 "$PID" 2>/dev/null; do
+        sleep 1
+        i=$((i + 1))
+      done
+    fi
+    ;;
+  restart)
+    "$0" stop
+    "$0" start
+    ;;
+  status)
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+      echo "bmserver is running (PID $(cat "$PIDFILE"))"
+    else
+      echo "bmserver is not running"
+      exit 1
+    fi
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|status}"
+    exit 1
+    ;;
+esac

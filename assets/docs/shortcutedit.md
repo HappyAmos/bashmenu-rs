@@ -94,13 +94,17 @@ Macros reference.
 ## Built-In Action Macros
 
 When a shortcut uses `type: builtin`, its `action` can reference any of the
-20 built-in BashMenu actions:
+21 built-in BashMenu actions:
 
 `{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
 `{mouse_settings}`, `{calculator}` (`{calc}` alias in menus), `{clock}`,
-`{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
-`{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`, `{select}`,
-`{toggle_gutter}`, `{export_config}`, and `{import_config}`.
+`{sync}`, `{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`,
+`{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`,
+`{select}`, `{toggle_gutter}`, `{export_config}`, and `{import_config}`.
+
+`defaults/shortcuts.yml` ships `<leader> s` bound to `{sync}` with
+`enabled: false` and `show_in_gutter: false` so you can enable manual profile
+sync whenever `bmserver` is configured (see [bmserver.md](bmserver.md)).
 
 Use `type: builtin` with `{theme_picker}`, `{layout_picker}`, or
 `{note_layout_picker}` to open the theme or HTML layout pickers and save your

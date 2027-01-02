@@ -1,0 +1,5 @@
+#!/bin/sh
+exec 2>&1
+export BMSERVER_BIND="${BMSERVER_BIND:-0.0.0.0:2274}"
+export BMSERVER_DATA_DIR="${BMSERVER_DATA_DIR:-/var/lib/bmserver}"
+exec chpst -u bmserver:bmserver /usr/local/bin/bmserver serve

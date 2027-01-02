@@ -18,3 +18,5 @@ libc = { workspace = true }
 syntect = { workspace = true }
 zip = { workspace = true }
 uuid = { workspace = true }
+sha2 = { workspace = true }
+ureq = { workspace = true }
